@@ -8,6 +8,7 @@ import {
   FileText,
   Link2,
   ShieldCheck,
+  Sparkles,
   Target,
   UploadCloud,
 } from 'lucide-react';
@@ -17,7 +18,18 @@ import SectionHeading from '../../components/common/SectionHeading.jsx';
 import { SAMPLE_JD } from '../../constants/demoProfile.js';
 import { cleanText, getPortalLabel } from '../../utils/helpers.js';
 
-export default function JobStep({ draft, setDraft, onAnalyze, onFile, onOpenJobLink, fileLoading, analyzing, backendStatus }) {
+export default function JobStep({
+  draft,
+  setDraft,
+  onAnalyze,
+  onRunAgent,
+  onFile,
+  onOpenJobLink,
+  fileLoading,
+  analyzing,
+  agentRunning,
+  backendStatus,
+}) {
   const fileRef = useRef(null);
   const canAnalyze = cleanText(draft.jdText).length >= 30;
 
@@ -160,11 +172,18 @@ export default function JobStep({ draft, setDraft, onAnalyze, onFile, onOpenJobL
           )}
         </div>
 
-        <div className="mt-6 flex items-center justify-between gap-3">
-          <p className="hidden text-[9px] text-slate-400 sm:block">The score is a keyword coverage estimate, not a hiring prediction.</p>
-          <Button icon={Target} disabled={!canAnalyze || fileLoading || analyzing} onClick={onAnalyze}>
-            {analyzing ? 'Analyzing…' : 'Analyze job description'}
-          </Button>
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+          <p className="hidden text-[9px] text-slate-400 sm:block">Use the step-by-step analyzer or run the 5-step AI Agent directly.</p>
+          <div className="ml-auto flex flex-wrap gap-2">
+            <Button variant="secondary" icon={Target} disabled={!canAnalyze || fileLoading || analyzing || agentRunning} onClick={onAnalyze}>
+              {analyzing ? 'Analyzing…' : 'Analyze job description'}
+            </Button>
+            {onRunAgent && (
+              <Button icon={Sparkles} disabled={!canAnalyze || fileLoading || analyzing || agentRunning || backendStatus !== 'connected'} onClick={onRunAgent}>
+                {agentRunning ? 'AI Agent Running…' : 'Run AI Agent (Auto-Tailor)'}
+              </Button>
+            )}
+          </div>
         </div>
       </section>
 

@@ -233,8 +233,42 @@ STRICT RULES:
     addStep('AI Resume Tailor', 'done', 'Tailored via local ATS rules (no LLM API key configured).');
   }
 
-  // Step 4: ATS Critic Review
-  const atsReview = runAtsCritic({ profile, tailored: finalTailored, analysis });
+  // Step 4: ATS Critic Review + Autonomous Self-Refinement
+  let atsReview = runAtsCritic({ profile, tailored: finalTailored, analysis });
+  if (atsReview.atsScore < 85 && activeProvider.provider !== 'local') {
+    try {
+      const refinePrompt = `You are AlignCV's ATS Critic Refiner. Improve the resume draft based on these critic notes while NEVER inventing facts outside the Master Profile.
+Critic notes: ${atsReview.notes.join(' ')}
+Return ONLY valid JSON with keys: "summary", "skills", "experience".`;
+      const refineUser = JSON.stringify({
+        targetRole: resolvedTitle,
+        matchedKeywords: analysis.matched.map((k) => k.label),
+        masterProfile: profile,
+        currentTailored: finalTailored,
+      });
+      const refinedRes = await generateStructuredJson({
+        settings,
+        systemPrompt: refinePrompt,
+        userPrompt: refineUser,
+      });
+      if (refinedRes.data) {
+        finalTailored = sanitizeAiTailoring(profile, finalTailored, refinedRes.data);
+        const reScored = runAtsCritic({ profile, tailored: finalTailored, analysis });
+        addStep(
+          'ATS Quality Critic',
+          'done',
+          `Initial ATS ${atsReview.atsScore}/100 → Refined by ${providerUsed} to ${reScored.atsScore}/100.`,
+        );
+        atsReview = reScored;
+      } else {
+        addStep('ATS Quality Critic', 'done', `A4 ATS score: ${atsReview.atsScore}/100 · ${atsReview.notes[0]}`);
+      }
+    } catch {
+      addStep('ATS Quality Critic', 'done', `A4 ATS score: ${atsReview.atsScore}/100 · ${atsReview.notes[0]}`);
+    }
+  } else {
+    addStep('ATS Quality Critic', 'done', `A4 ATS score: ${atsReview.atsScore}/100 · ${atsReview.notes[0]}`);
+  }
   finalTailored = {
     ...finalTailored,
     atsChecks: {
@@ -244,7 +278,6 @@ STRICT RULES:
       providerUsed,
     },
   };
-  addStep('ATS Quality Critic', 'done', `A4 ATS score: ${atsReview.atsScore}/100 · ${atsReview.notes[0]}`);
 
   // Save tailored resume record
   const recordId = savedId || crypto.randomUUID();

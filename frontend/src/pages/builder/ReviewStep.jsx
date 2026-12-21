@@ -51,6 +51,29 @@ export default function ReviewStep({ draft, setDraft, profile, onBack, onSave, o
 
       <ApplicationHandoff draft={draft} onOpenPortal={onOpenPortal} onMarkApplied={onMarkApplied} />
 
+      {draft.agentTrace?.length > 0 && (
+        <section className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[11px] font-bold text-emerald-900">
+              AI Agent Execution Trace {draft.providerUsed ? `(${draft.providerUsed})` : ''}
+            </p>
+            {draft.atsReview && (
+              <span className="rounded-full bg-white px-2.5 py-0.5 text-[9px] font-bold text-emerald-700">
+                ATS Quality Score: {draft.atsReview.atsScore}/100
+              </span>
+            )}
+          </div>
+          <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-5">
+            {draft.agentTrace.map((t, idx) => (
+              <div key={`${t.step}-${idx}`} className="rounded-lg bg-white px-2.5 py-2 text-[9px] leading-4 text-slate-600">
+                <strong className="block text-slate-800">{idx + 1}. {t.step}</strong>
+                <span>{t.detail}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(320px,.82fr)_minmax(500px,1.18fr)]">
         <section className="soft-card overflow-hidden">
           <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">

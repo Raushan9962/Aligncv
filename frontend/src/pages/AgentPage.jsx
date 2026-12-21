@@ -41,6 +41,7 @@ export default function AgentPage({ profile, backendStatus, onOpenResume, onRuns
   const [jdText, setJdText] = useState('');
   const [title, setTitle] = useState('');
   const [company, setCompany] = useState('');
+  const [jobUrl, setJobUrl] = useState('');
   const [recipientEmail, setRecipientEmail] = useState('');
   const [running, setRunning] = useState(false);
   const [lastResult, setLastResult] = useState(null);
@@ -106,6 +107,7 @@ export default function AgentPage({ profile, backendStatus, onOpenResume, onRuns
         jdText,
         title,
         company,
+        jobUrl,
         recipientEmail,
         platform: 'Web Agent',
         forceCreate: true,
@@ -152,10 +154,11 @@ export default function AgentPage({ profile, backendStatus, onOpenResume, onRuns
             description="Paste any job description (and optional company email). The agent extracts intel, evaluates fit, tailors your A4 resume, audits ATS quality, and prepares/sends outreach."
           />
           <div className="space-y-3.5">
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Job title (optional)" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Auto-detected from JD" />
               <Field label="Company (optional)" value={company} onChange={(e) => setCompany(e.target.value)} placeholder="e.g. Northstar" />
               <Field label="HR / Company Email (optional)" type="email" value={recipientEmail} onChange={(e) => setRecipientEmail(e.target.value)} placeholder="Auto-detected if in JD" />
+              <Field label="Job link / URL (optional)" type="url" value={jobUrl} onChange={(e) => setJobUrl(e.target.value)} placeholder="https://..." />
             </div>
             <TextareaField
               label="Job description"

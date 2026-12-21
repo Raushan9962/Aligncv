@@ -289,6 +289,54 @@ export default function App() {
     }
   };
 
+  const runWizardAgent = async () => {
+    if (cleanText(draft.jdText).length < 20) {
+      notify('Paste a little more of the job description before running the AI Agent.', 'error');
+      return;
+    }
+    setBuildLoading(true);
+    try {
+      const res = await api.runAgent({
+        profile,
+        title: draft.title,
+        company: draft.company,
+        jdText: draft.jdText,
+        jobUrl: draft.jdUrl,
+        platform: draft.jdUrl ? getPortalLabel(draft.jdUrl) : 'Web Builder',
+        savedId: draft.savedId || '',
+        forceCreate: true,
+      });
+      if (res.record) {
+        setHistory((current) => [res.record, ...current.filter((item) => item.id !== res.record.id)]);
+      }
+      setDraft((current) => ({
+        ...current,
+        title: res.record?.title || inferJobTitle(draft.jdText, draft.title, profile.personal?.role),
+        company: res.record?.company || current.company,
+        analysis: res.analysis,
+        tailored: clone(res.tailored),
+        profileSnapshot: clone(profile),
+        savedId: res.record?.id || current.savedId,
+        applicationStatus: res.record?.applicationStatus || current.applicationStatus,
+        appliedAt: res.record?.appliedAt || current.appliedAt,
+        agentTrace: res.trace || [],
+        atsReview: res.atsReview || null,
+        providerUsed: res.providerUsed || '',
+      }));
+      setStep(4);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      notify(
+        res.autoSent
+          ? `AI Agent built A4 resume & auto-sent email to ${res.emailDraft?.to}!`
+          : `AI Agent (${res.providerUsed}) finished — ATS score ${res.atsReview?.atsScore ?? 0}/100!`,
+      );
+    } catch (error) {
+      notify(error.message || 'AI Agent failed; try step-by-step analysis.', 'error');
+    } finally {
+      setBuildLoading(false);
+    }
+  };
+
   const saveCurrentResume = (statusOverride = null, silent = false, jobUrlOverride = null) => {
     if (!draft.tailored) {
       if (!silent) notify('Build the preview before saving a version.', 'error');
@@ -766,10 +814,12 @@ export default function App() {
                   draft={draft}
                   setDraft={setDraft}
                   onAnalyze={runAnalysis}
+                  onRunAgent={runWizardAgent}
                   onFile={handleJdFile}
                   onOpenJobLink={openJobLink}
                   fileLoading={jdLoading}
                   analyzing={analysisLoading}
+                  agentRunning={buildLoading}
                   backendStatus={backendStatus}
                 />
               )}
