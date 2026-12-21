@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "AlignCV — Job Resume Tailor",
+  "version": "0.1.0",
+  "description": "Reads the active job description on LinkedIn, Naukri, and Indeed and tailors your AlignCV resume to match.",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": [
+    "http://127.0.0.1:8000/*",
+    "http://localhost:8000/*",
+    "https://www.linkedin.com/*",
+    "https://www.naukri.com/*",
+    "https://*.indeed.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "AlignCV — Tailor Resume"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.linkedin.com/*",
+        "https://www.naukri.com/*",
+        "https://*.indeed.com/*"
+      ],
+      "js": ["extractor.js", "content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

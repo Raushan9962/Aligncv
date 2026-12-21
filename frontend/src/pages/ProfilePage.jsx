@@ -1,0 +1,306 @@
+import { useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  BriefcaseBusiness,
+  FileCheck2,
+  FileText,
+  FileUp,
+  GraduationCap,
+  Lightbulb,
+  Link2,
+  ListChecks,
+  Mail,
+  MapPin,
+  Phone,
+  Plus,
+  ShieldCheck,
+  UploadCloud,
+  UserRound,
+} from 'lucide-react';
+import Button from '../components/common/Button.jsx';
+import { Field, TextareaField } from '../components/common/Field.jsx';
+import SectionHeading from '../components/common/SectionHeading.jsx';
+
+export default function ProfilePage({
+  profile,
+  updateProfile,
+  profileIsDemo,
+  backendStatus,
+  onResetDemo,
+  fromWizard,
+  onReturnToBuilder,
+  onSaveAndCreateResume,
+  onUploadResume,
+  uploadLoading,
+}) {
+  const [selected, setSelected] = useState('personal');
+  const uploadInputRef = useRef(null);
+  const [dragging, setDragging] = useState(false);
+
+  const scrollTo = (id) => {
+    setSelected(id);
+    document.getElementById(`profile-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  return (
+    <div className="mx-auto max-w-[1190px]">
+      <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+        <div>
+          <p className="muted-kicker">Your reusable source of truth</p>
+          <h1 className="mt-2 text-[28px] font-bold tracking-[-.04em] text-slate-900">Master profile</h1>
+          <p className="mt-2 max-w-2xl text-[12px] leading-6 text-slate-500">
+            Upload your existing resume to auto-fill every field below, or edit manually. AlignCV uses this profile to create tailored ATS resumes for any job description.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {fromWizard && (
+            <Button variant="secondary" size="sm" icon={ArrowLeft} onClick={onReturnToBuilder}>
+              Back to builder
+            </Button>
+          )}
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-100 bg-emerald-50 px-3 py-1.5 text-[9px] font-semibold text-emerald-700">
+            <ShieldCheck size={13} /> {backendStatus === 'connected' ? 'Saved to your account' : 'Saved in browser'}
+          </span>
+          <Button variant="secondary" size="sm" onClick={onResetDemo}>
+            {profileIsDemo ? 'Reset sample data' : 'Fill sample data'}
+          </Button>
+          <Button size="sm" icon={ArrowRight} onClick={onSaveAndCreateResume}>
+            Create resume from JD
+          </Button>
+        </div>
+      </div>
+
+      <input
+        ref={uploadInputRef}
+        type="file"
+        accept=".docx,.pdf,.txt"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) onUploadResume(file);
+          e.target.value = '';
+        }}
+      />
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragging(false);
+          const file = e.dataTransfer.files?.[0];
+          if (file) onUploadResume(file);
+        }}
+        className={`mb-5 flex flex-col items-start justify-between gap-4 rounded-2xl border border-dashed p-5 transition sm:flex-row sm:items-center ${
+          dragging ? 'border-violet-500 bg-violet-50' : 'border-violet-200 bg-white hover:border-violet-300'
+        }`}
+      >
+        <div className="flex items-start gap-3.5">
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-violet-50 text-violet-600">
+            <FileUp size={21} />
+          </span>
+          <div>
+            <p className="text-[12px] font-bold text-slate-800">Auto-fill profile from your resume</p>
+            <p className="mt-1 text-[10px] leading-5 text-slate-500">
+              Drop a DOCX, PDF, or TXT resume here to automatically extract name, contact, summary, experience, education, skills, projects, and certifications into this form.
+            </p>
+          </div>
+        </div>
+        <Button
+          variant="secondary"
+          size="sm"
+          icon={UploadCloud}
+          disabled={uploadLoading}
+          onClick={() => uploadInputRef.current?.click()}
+        >
+          {uploadLoading ? 'Extracting details…' : 'Upload & Auto-fill'}
+        </Button>
+      </div>
+
+      {profileIsDemo && (
+        <div className="mb-5 flex items-start gap-3 rounded-2xl border border-violet-100 bg-violet-50/70 px-4 py-3.5">
+          <span className="mt-0.5 text-violet-600">
+            <Lightbulb size={16} />
+          </span>
+          <p className="text-[10px] leading-5 text-violet-800">
+            <strong>Sample profile:</strong> these details are fictional demo content. Replace them with your own before using an export.
+          </p>
+        </div>
+      )}
+
+      <div className="grid items-start gap-5 lg:grid-cols-[205px_minmax(0,1fr)]">
+        <nav className="soft-card sticky top-[84px] hidden p-2 lg:block" aria-label="Profile sections">
+          <p className="px-3 pb-2 pt-3 text-[9px] font-bold uppercase tracking-[.13em] text-slate-400">Sections</p>
+          {[
+            ['personal', UserRound, 'Personal details'],
+            ['summary', FileText, 'Summary'],
+            ['experience', BriefcaseBusiness, 'Experience'],
+            ['education', GraduationCap, 'Education'],
+            ['skills', ListChecks, 'Skills'],
+            ['projects', FileCheck2, 'Projects & more'],
+          ].map(([id, Icon, label]) => (
+            <button
+              key={id}
+              onClick={() => scrollTo(id)}
+              className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-[10px] font-semibold transition ${
+                selected === id ? 'bg-violet-50 text-violet-700' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-700'
+              }`}
+            >
+              <Icon size={15} />
+              {label}
+            </button>
+          ))}
+          <div className="mx-3 my-3 border-t border-slate-100" />
+          <p className="px-3 pb-2 text-[9px] leading-4 text-slate-400">Changes are saved automatically in this workspace.</p>
+        </nav>
+
+        <div className="space-y-4">
+          <section id="profile-personal" className="soft-card scroll-mt-24 p-5 sm:p-6">
+            <SectionHeading icon={UserRound} eyebrow="Basics" title="Personal details" description="How employers can identify and contact you." />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Full name" value={profile.personal?.name} onChange={(e) => updateProfile('personal.name', e.target.value)} placeholder="e.g. Riya Sharma" />
+              <Field label="Professional title" value={profile.personal?.role} onChange={(e) => updateProfile('personal.role', e.target.value)} placeholder="e.g. Product Designer" />
+              <Field label="Email" type="email" icon={Mail} value={profile.personal?.email} onChange={(e) => updateProfile('personal.email', e.target.value)} placeholder="you@example.com" />
+              <Field label="Phone" type="tel" icon={Phone} value={profile.personal?.phone} onChange={(e) => updateProfile('personal.phone', e.target.value)} placeholder="+91 90000 00000" />
+              <Field label="Location" icon={MapPin} value={profile.personal?.location} onChange={(e) => updateProfile('personal.location', e.target.value)} placeholder="City, Country" />
+              <Field label="LinkedIn or portfolio" icon={Link2} value={profile.personal?.linkedin} onChange={(e) => updateProfile('personal.linkedin', e.target.value)} placeholder="linkedin.com/in/you" />
+            </div>
+          </section>
+
+          <section id="profile-summary" className="soft-card scroll-mt-24 p-5 sm:p-6">
+            <SectionHeading
+              icon={FileText}
+              eyebrow="Your introduction"
+              title="Professional summary"
+              description="Keep this grounded in your actual experience. The tailoring step will create a role-focused draft for you to review."
+            />
+            <TextareaField value={profile.summary} onChange={(e) => updateProfile('summary', e.target.value)} rows={5} placeholder="Summarize your expertise, domain, and strengths..." />
+            <p className="mt-2 text-[10px] text-slate-400">{(profile.summary || '').length} characters</p>
+          </section>
+
+          <section id="profile-experience" className="soft-card scroll-mt-24 p-5 sm:p-6">
+            <SectionHeading
+              icon={BriefcaseBusiness}
+              eyebrow="Career history"
+              title="Experience"
+              description="List roles and achievements you can support with examples. Use a new line for each bullet."
+            />
+            <div className="space-y-4">
+              {(profile.experience || []).map((item, index) => (
+                <div key={`exp-${index}`} className="rounded-2xl border border-slate-200/80 bg-slate-50/60 p-4">
+                  <div className="mb-3 flex items-center justify-between gap-3">
+                    <p className="text-[11px] font-bold text-slate-700">Role {index + 1}</p>
+                    <span className="text-[9px] text-slate-400">Experience</span>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label="Job title" value={item.role} onChange={(e) => updateProfile(`experience.${index}.role`, e.target.value)} placeholder="Job title" />
+                    <Field label="Company" value={item.company} onChange={(e) => updateProfile(`experience.${index}.company`, e.target.value)} placeholder="Company" />
+                    <Field label="Dates" value={item.dates} onChange={(e) => updateProfile(`experience.${index}.dates`, e.target.value)} placeholder="2022 — Present" />
+                    <Field label="Location" value={item.location} onChange={(e) => updateProfile(`experience.${index}.location`, e.target.value)} placeholder="City, Country" />
+                    <div className="sm:col-span-2">
+                      <TextareaField
+                        label="Achievements and responsibilities"
+                        value={(item.bullets || []).join('\n')}
+                        onChange={(e) => updateProfile(`experience.${index}.bullets`, e.target.value.split('\n').filter((line) => line.trim()))}
+                        rows={4}
+                        placeholder={'Led a project that...\nImproved a process by...'}
+                        hint="One achievement per line. Keep any metrics exactly as you can verify them."
+                      />
+                    </div>
+                  </div>
+                </div>
+              ))}
+              <button
+                onClick={() => updateProfile('experience', [...(profile.experience || []), { role: '', company: '', dates: '', location: '', bullets: [] }])}
+                className="inline-flex items-center gap-2 rounded-xl border border-dashed border-slate-300 px-4 py-2.5 text-[10px] font-semibold text-slate-500 transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700"
+              >
+                <Plus size={14} /> Add another role
+              </button>
+            </div>
+          </section>
+
+          <section id="profile-education" className="soft-card scroll-mt-24 p-5 sm:p-6">
+            <SectionHeading icon={GraduationCap} eyebrow="Education" title="Education" description="Include degrees, institutions, and dates that are relevant to your applications." />
+            <div className="space-y-3">
+              {(profile.education || []).map((item, index) => (
+                <div key={`edu-${index}`} className="grid gap-3 rounded-2xl border border-slate-200/80 bg-slate-50/60 p-4 sm:grid-cols-3">
+                  <Field label="Degree" value={item.degree} onChange={(e) => updateProfile(`education.${index}.degree`, e.target.value)} placeholder="Degree or qualification" />
+                  <Field label="School" value={item.school} onChange={(e) => updateProfile(`education.${index}.school`, e.target.value)} placeholder="Institution" />
+                  <Field label="Dates" value={item.dates} onChange={(e) => updateProfile(`education.${index}.dates`, e.target.value)} placeholder="2018 — 2022" />
+                </div>
+              ))}
+              <button
+                onClick={() => updateProfile('education', [...(profile.education || []), { degree: '', school: '', dates: '' }])}
+                className="inline-flex items-center gap-2 rounded-xl border border-dashed border-slate-300 px-4 py-2.5 text-[10px] font-semibold text-slate-500 transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700"
+              >
+                <Plus size={14} /> Add education
+              </button>
+            </div>
+          </section>
+
+          <section id="profile-skills" className="soft-card scroll-mt-24 p-5 sm:p-6">
+            <SectionHeading icon={ListChecks} eyebrow="Capabilities" title="Skills" description="Add only skills you genuinely have. These will be checked against each job description." />
+            <TextareaField
+              value={(profile.skills || []).join(', ')}
+              onChange={(e) => updateProfile('skills', e.target.value.split(/,|\n/).map((item) => item.trim()).filter(Boolean))}
+              rows={3}
+              placeholder="React, SQL, stakeholder management..."
+              hint="Separate skills with commas or new lines."
+            />
+            <div className="mt-3 flex flex-wrap gap-2">
+              {(profile.skills || []).map((skill) => (
+                <span key={skill} className="rounded-full border border-violet-100 bg-violet-50 px-2.5 py-1 text-[9px] font-medium text-violet-700">
+                  {skill}
+                </span>
+              ))}
+            </div>
+          </section>
+
+          <section id="profile-projects" className="soft-card scroll-mt-24 p-5 sm:p-6">
+            <SectionHeading icon={FileCheck2} eyebrow="Additional proof points" title="Projects & certifications" description="Add selected projects or certifications you want available for tailored versions." />
+            <div className="space-y-3">
+              {(profile.projects || []).map((item, index) => (
+                <div key={`project-${index}`} className="grid gap-3 rounded-2xl border border-slate-200/80 bg-slate-50/60 p-4 sm:grid-cols-3">
+                  <div className="sm:col-span-1">
+                    <Field label="Project name" value={item.name} onChange={(e) => updateProfile(`projects.${index}.name`, e.target.value)} placeholder="Project name" />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <TextareaField label="What you did" value={item.description} onChange={(e) => updateProfile(`projects.${index}.description`, e.target.value)} rows={2} placeholder="Outcome, tools, or contribution" />
+                  </div>
+                </div>
+              ))}
+              <button
+                onClick={() => updateProfile('projects', [...(profile.projects || []), { name: '', description: '' }])}
+                className="inline-flex items-center gap-2 rounded-xl border border-dashed border-slate-300 px-4 py-2.5 text-[10px] font-semibold text-slate-500 transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700"
+              >
+                <Plus size={14} /> Add project
+              </button>
+              <TextareaField
+                label="Certifications"
+                value={(profile.certifications || []).join('\n')}
+                onChange={(e) => updateProfile('certifications', e.target.value.split('\n').map((item) => item.trim()).filter(Boolean))}
+                rows={3}
+                placeholder="One certification per line"
+              />
+            </div>
+          </section>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-emerald-50 px-4 py-3 text-[10px] text-emerald-800">
+            <span className="flex items-center gap-2">
+              <ShieldCheck size={15} />
+              <span>
+                <strong>Your profile is saved {backendStatus === 'connected' ? 'to your account in the local database' : 'in this browser'}.</strong> Ready to match a job description?
+              </span>
+            </span>
+            <Button size="sm" icon={ArrowRight} onClick={onSaveAndCreateResume}>
+              Save & Create Resume from JD
+            </Button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

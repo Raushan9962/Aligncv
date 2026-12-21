@@ -1,0 +1,23 @@
+{
+  "name": "aligncv-backend",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Express.js + SQLite API for AlignCV profile storage, resume parsing, JD matching, ATS tailoring, and DOCX export.",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "nodemon server.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "docx": "^9.5.1",
+    "express": "^4.21.2",
+    "mammoth": "^1.9.0",
+    "multer": "^2.0.0",
+    "nodemailer": "^10.6.10",
+    "pdfjs-dist": "^4.10.38"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.14"
+  }
+}

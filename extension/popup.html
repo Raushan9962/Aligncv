@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AlignCV — Job Resume Tailor</title>
+    <style>
+      * { box-sizing: border-box; font-family: Inter, system-ui, -apple-system, sans-serif; }
+      body { margin: 0; width: 410px; background: #F5F5F1; color: #202923; }
+      .header {
+        background: #202923; color: #F5F5F1; padding: 13px 15px;
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      }
+      .brand { font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+      .badge {
+        font-size: 11px; padding: 2px 8px; border-radius: 999px; font-weight: 600;
+        background: rgba(255,255,255,0.14); color: #DFEDE2;
+      }
+      .badge.ok { background: #37684D; color: #EFF6F1; }
+      .badge.err { background: #7F1D1D; color: #FEE2E2; }
+      .icon-btn {
+        background: rgba(255,255,255,0.14); color: #F5F5F1; border: none;
+        border-radius: 8px; padding: 5px 8px; font-size: 11.5px; cursor: pointer;
+      }
+      .icon-btn:hover { background: rgba(255,255,255,0.24); }
+      .body { padding: 14px 15px; display: flex; flex-direction: column; gap: 10px; }
+      .label { font-size: 11px; font-weight: 700; color: #3F5D49; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 4px; display: block; }
+      .input, .textarea {
+        width: 100%; border: 1px solid #D5E2D7; border-radius: 10px;
+        background: #FFFFFF; color: #202923; padding: 8px 10px; font-size: 12.5px; outline: none;
+      }
+      .input:focus, .textarea:focus { border-color: #52705C; }
+      .textarea { min-height: 105px; resize: vertical; line-height: 1.45; }
+      .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+      .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+      .btn {
+        border: none; border-radius: 10px; padding: 9px 12px; font-size: 12.5px; font-weight: 600;
+        cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      }
+      .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+      .btn-primary { background: #3F5D49; color: #FFFFFF; flex: 1; }
+      .btn-primary:hover:not(:disabled) { background: #304A39; }
+      .btn-secondary { background: #E4ECE5; color: #202923; }
+      .btn-secondary:hover:not(:disabled) { background: #D5E2D7; }
+      .card {
+        background: #FFFFFF; border: 1px solid #D5E2D7; border-radius: 12px; padding: 11px;
+        display: flex; flex-direction: column; gap: 8px;
+      }
+      .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: #E4ECE5; padding: 3px; border-radius: 10px; }
+      .tab { border: none; background: transparent; color: #3F5D49; font-size: 12px; font-weight: 600; padding: 7px; border-radius: 8px; cursor: pointer; }
+      .tab.active { background: #FFFFFF; color: #202923; }
+      .score-row { display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 700; }
+      .score-pill { background: #EFF6F1; color: #37684D; padding: 3px 9px; border-radius: 999px; font-size: 12px; }
+      .chips { display: flex; flex-wrap: wrap; gap: 5px; }
+      .chip { font-size: 11px; padding: 3px 8px; border-radius: 999px; font-weight: 600; }
+      .chip.hit { background: #DFEDE2; color: #263A2D; }
+      .chip.miss { background: #FEF3C7; color: #92400E; }
+      .status { font-size: 12px; padding: 8px 10px; border-radius: 10px; line-height: 1.4; }
+      .status.info { background: #E4ECE5; color: #202923; }
+      .status.err { background: #FEE2E2; color: #991B1B; }
+      .status.ok { background: #DFEDE2; color: #1C2B22; }
+      .muted { font-size: 11.5px; color: #52705C; line-height: 1.4; }
+      .hidden { display: none; }
+    </style>
+  </head>
+  <body>
+    <div class="header">
+      <div class="brand">
+        <span>AlignCV</span>
+        <span class="badge" id="platform-badge">Page</span>
+        <span class="badge" id="api-badge">Checking…</span>
+      </div>
+      <div style="display:flex;gap:6px;">
+        <button class="icon-btn" id="read-btn" title="Re-read job from active tab">↻ Read</button>
+        <button class="icon-btn" id="settings-toggle" title="API Settings">⚙</button>
+      </div>
+    </div>
+
+    <div class="body">
+      <div id="settings-panel" class="card hidden">
+        <div>
+          <label class="label">Backend API URL</label>
+          <input class="input" id="api-base-input" placeholder="http://127.0.0.1:8000" />
+        </div>
+        <div>
+          <label class="label">AlignCV Web App URL</label>
+          <input class="input" id="webapp-base-input" placeholder="http://localhost:5173" />
+        </div>
+        <label style="display:flex;align-items:center;justify-content:space-between;font-size:12px;">
+          <span>Auto-create ATS resume on job pages</span>
+          <input type="checkbox" id="auto-tailor-input" />
+        </label>
+        <button class="btn btn-primary" id="save-settings-btn">Save Settings</button>
+      </div>
+
+      <div id="status-banner" class="status hidden"></div>
+
+      <div id="auth-card" class="card">
+        <div class="tabs">
+          <button class="tab active" id="tab-login">Log in</button>
+          <button class="tab" id="tab-register">Create account</button>
+        </div>
+        <div id="auth-name-wrap" class="hidden">
+          <label class="label">Full Name</label>
+          <input class="input" id="auth-name-input" placeholder="Your full name" />
+        </div>
+        <div>
+          <label class="label">Email</label>
+          <input class="input" id="auth-email-input" type="email" placeholder="you@example.com" />
+        </div>
+        <div>
+          <label class="label">Password</label>
+          <input class="input" id="auth-password-input" type="password" placeholder="At least 6 characters" />
+        </div>
+        <button class="btn btn-primary" id="auth-submit-btn">Log in</button>
+      </div>
+
+      <div id="user-bar" class="card hidden" style="padding:9px 11px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <div class="muted" style="color:#202923;" id="user-label">Signed in</div>
+          <button class="btn btn-secondary" id="logout-btn" style="padding:5px 10px;font-size:11px;">Log out</button>
+        </div>
+      </div>
+
+      <div id="workspace-section" class="hidden" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="row">
+          <div>
+            <label class="label">Job Title</label>
+            <input class="input" id="title-input" placeholder="e.g. Senior React Developer" />
+          </div>
+          <div>
+            <label class="label">Company</label>
+            <input class="input" id="company-input" placeholder="Company name" />
+          </div>
+        </div>
+
+        <div>
+          <label class="label">Job Description</label>
+          <textarea class="textarea" id="jd-input" placeholder="Open LinkedIn, Naukri, or Indeed job page and click ↻ Read (or paste JD here)..."></textarea>
+        </div>
+
+        <div class="actions">
+          <button class="btn btn-secondary" id="analyze-btn">Analyze Match</button>
+          <button class="btn btn-primary" id="tailor-btn">Create Tailored Resume</button>
+        </div>
+      </div>
+
+      <div id="analysis-card" class="card hidden"></div>
+      <div id="result-card" class="card hidden"></div>
+      <div id="email-card" class="card hidden"></div>
+
+      <div class="actions">
+        <button class="btn btn-secondary" id="open-webapp-btn" style="flex:1;">Open AlignCV Web App / Profile Form</button>
+      </div>
+    </div>
+
+    <script src="popup.js"></script>
+  </body>
+</html>
