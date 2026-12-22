@@ -48,6 +48,18 @@ export const KEYWORD_BANK = [
   { label: 'Microservices', aliases: ['microservices', 'microservice'] },
   { label: 'Machine Learning', aliases: ['machine learning', 'ml'] },
   { label: 'Deep Learning', aliases: ['deep learning', 'tensorflow', 'pytorch'] },
+  { label: 'Generative AI', aliases: ['generative ai', 'genai', 'gen ai'] },
+  { label: 'AI Agents', aliases: ['ai agent', 'ai agents', 'agentic ai', 'multi-agent'] },
+  { label: 'LLMs', aliases: ['llm', 'llms', 'large language model', 'large language models'] },
+  { label: 'LangChain', aliases: ['langchain', 'langgraph'] },
+  { label: 'RAG', aliases: ['rag', 'retrieval augmented generation', 'vector database'] },
+  { label: 'Prompt Engineering', aliases: ['prompt engineering', 'prompting'] },
+  { label: 'OpenAI API', aliases: ['openai', 'openai api', 'gpt-4'] },
+  { label: 'Gemini API', aliases: ['gemini', 'gemini api'] },
+  { label: 'Groq', aliases: ['groq'] },
+  { label: 'MERN', aliases: ['mern', 'mern stack'] },
+  { label: 'WebSockets', aliases: ['websocket', 'websockets', 'socket.io'] },
+  { label: 'Prisma', aliases: ['prisma'] },
   { label: 'Data Analysis', aliases: ['data analysis', 'data analytics', 'analytics'] },
   { label: 'Pandas', aliases: ['pandas', 'numpy'] },
   { label: 'Power BI', aliases: ['power bi', 'powerbi'] },
@@ -512,6 +524,31 @@ const IGNORED_EMAIL_DOMAINS = new Set([
   'domain.com',
 ]);
 
+export function extractPhonesFromText(raw = '') {
+  const matches = String(raw || '').match(/(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3,5}\)?[\s.-]?)?\d{3,5}[\s.-]?\d{4,6}/g) || [];
+  const phones = [];
+  const seen = new Set();
+  for (const candidate of matches) {
+    const cleaned = candidate.replace(/\s+/g, ' ').trim();
+    const digits = cleaned.replace(/\D/g, '');
+    if (digits.length < 10 || digits.length > 14) continue;
+    // Skip obvious salary ranges, dates, or repeated digits like 0000000000
+    if (/^(\d)\1{7,}$/.test(digits)) continue;
+    if (/^(19|20)\d{6}$/.test(digits)) continue;
+    if (!seen.has(digits)) {
+      seen.add(digits);
+      phones.push(cleaned);
+    }
+  }
+  return phones.slice(0, 5);
+}
+
+export function normalizePhoneDigits(phone = '') {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (digits.length === 10) return `91${digits}`;
+  return digits;
+}
+
 export function extractCompanyInfoFromJd(jdText = '', company = '', jobUrl = '') {
   const raw = String(jdText || '');
   const emailMatches = raw.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi) || [];
@@ -530,6 +567,7 @@ export function extractCompanyInfoFromJd(jdText = '', company = '', jobUrl = '')
     }
   }
 
+  const phones = extractPhonesFromText(raw);
   const websiteMatches = raw.match(/https?:\/\/[^\s)>"']+/gi) || [];
   const website =
     websiteMatches.find((u) => !/(linkedin\.com|naukri\.com|indeed\.|glassdoor\.|foundit\.)/i.test(u)) ||
@@ -542,6 +580,8 @@ export function extractCompanyInfoFromJd(jdText = '', company = '', jobUrl = '')
     company: String(company || '').trim(),
     emails,
     primaryEmail: emails[0] || '',
+    phones,
+    primaryPhone: phones[0] || '',
     website: website || '',
     recruiterName: recruiterMatch ? recruiterMatch[1].trim() : '',
     summary: aboutMatch ? aboutMatch[1].trim() : '',
@@ -556,6 +596,7 @@ export function buildApplicationEmail({
   company = '',
   jdText = '',
   recipientEmail = '',
+  recipientPhone = '',
   recruiterName = '',
   companyInfo = '',
   jobUrl = '',
@@ -566,7 +607,8 @@ export function buildApplicationEmail({
   const extracted = extractCompanyInfoFromJd(jdText, company, jobUrl);
 
   const to = String(recipientEmail || extracted.primaryEmail || '').trim();
-  const targetRole = String(title || '').trim() || personal.role || 'this role';
+  const phone = String(recipientPhone || extracted.primaryPhone || '').trim();
+  const targetRole = String(title || '').trim() || personal.role || 'Full Stack Developer';
   const companyName = String(company || extracted.company || '').trim();
   const greetingName = String(recruiterName || extracted.recruiterName || '').trim();
   const greeting = greetingName ? `Dear ${greetingName},` : companyName ? `Dear ${companyName} Hiring Team,` : 'Dear Hiring Team,';
@@ -578,34 +620,38 @@ export function buildApplicationEmail({
 
   const topRole = (computedTailored?.experience || profile.experience || []).find((exp) => exp.role || exp.company);
   const topBullets = (topRole?.bullets || []).filter((b) => String(b).trim()).slice(0, 2);
+  const topProject = (computedTailored?.projects || profile.projects || []).find((p) => p.name || p.description);
 
   const companyHook = String(companyInfo || extracted.summary || '').trim();
   const roleClause = companyName ? `${targetRole} position at ${companyName}` : `${targetRole} position`;
-  const subject = `Application for ${targetRole}${companyName ? ` — ${companyName}` : ''}${personal.name ? ` | ${personal.name}` : ''}`;
+  const subject = `Interview Request: ${targetRole}${companyName ? ` — ${companyName}` : ''}${personal.name ? ` | ${personal.name}` : ''}`;
 
   const paragraphs = [
     greeting,
     '',
-    `I am writing to express my interest in the ${roleClause}${jobUrl ? ` (${jobUrl})` : ''}. With my background as ${personal.role ? `a ${personal.role}` : 'a software professional'}${topRole?.company ? ` at ${topRole.company}` : ''}, I am confident my hands-on experience aligns closely with your requirements.`,
+    `I am reaching out to express my strong interest in the ${roleClause}${jobUrl ? ` (${jobUrl})` : ''}. With hands-on experience as ${personal.role ? `a ${personal.role}` : 'a developer'}${topRole?.company ? ` at ${topRole.company}` : ''}, I would love the opportunity to interview for this role.`,
   ];
 
   if (companyHook) {
-    paragraphs.push('', `I am particularly excited about ${companyName || 'your team'}'s work (${companyHook.slice(0, 180)}${companyHook.length > 180 ? '…' : ''}).`);
+    paragraphs.push('', `I am excited about ${companyName || 'your team'}'s work (${companyHook.slice(0, 180)}${companyHook.length > 180 ? '…' : ''}).`);
   }
 
-  if (skillList.length || topBullets.length) {
-    paragraphs.push('', 'Key highlights from my resume relevant to this role:');
+  if (skillList.length || topBullets.length || topProject) {
+    paragraphs.push('', 'Highlights from my experience & projects aligned with your JD:');
     if (skillList.length) {
-      paragraphs.push(`• Core matching skills: ${skillList.join(', ')}`);
+      paragraphs.push(`• Matching Technical Skills: ${skillList.join(', ')}`);
     }
     for (const bullet of topBullets) {
       paragraphs.push(`• ${bullet}`);
+    }
+    if (topProject?.name) {
+      paragraphs.push(`• Project (${topProject.name}): ${String(topProject.description || '').slice(0, 150)}`);
     }
   }
 
   paragraphs.push(
     '',
-    'I have attached my tailored A4 resume for your review and would welcome the opportunity to discuss how I can contribute to your team.',
+    'I have attached my updated A4 resume tailored to your job requirements. Please let me know a convenient time for an interview or quick introductory call.',
     '',
     'Best regards,',
     personal.name || 'Candidate',
@@ -617,19 +663,70 @@ export function buildApplicationEmail({
   );
 
   const body = paragraphs.join('\n');
+  const shortGreeting = greetingName ? `Hi ${greetingName}` : companyName ? `Hi ${companyName} Team` : 'Hi Hiring Team';
+  const topHighlight = topBullets[0] || (topProject?.name ? `built ${topProject.name}` : '');
+  const skillsLine = skillList.slice(0, 5).join(', ');
+
+  const whatsappMessage = [
+    `${shortGreeting},`,
+    `I'm ${personal.name || 'a developer'}${personal.role ? ` (${personal.role})` : ''}. I saw the *${targetRole}* opening${companyName ? ` at *${companyName}*` : ''} and would love to request an interview.`,
+    skillsLine ? `*Matching Skills:* ${skillsLine}` : '',
+    topHighlight ? `*Recent Impact:* ${topHighlight}` : '',
+    `I've prepared my tailored resume and can share it right away.${personal.email ? ` Email: ${personal.email}` : ''}${personal.phone ? ` | Phone: ${personal.phone}` : ''}`,
+    'Could we schedule a quick call this week?',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const smsMessage = `${shortGreeting}, I'm ${personal.name || 'a candidate'} (${personal.role || targetRole}). Interested in the ${targetRole} role${companyName ? ` at ${companyName}` : ''}. Skills: ${skillsLine || 'relevant stack'}. Would love a quick interview call. ${personal.email || ''}`
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 315);
+
+  const followUpSubject = `Following up: ${targetRole} Interview Request${companyName ? ` — ${companyName}` : ''}`;
+  const followUpBody = [
+    greeting,
+    '',
+    `I hope you are doing well. I am writing to kindly follow up on my application and interview request for the ${roleClause} sent earlier.`,
+    skillsLine ? `I remain very excited to contribute my experience with ${skillsLine} to ${companyName || 'your team'}.` : '',
+    '',
+    'Please let me know if there is any update or if you need any additional details.',
+    '',
+    'Best regards,',
+    personal.name || 'Candidate',
+    [personal.phone, personal.email].filter(Boolean).join(' | '),
+  ]
+    .filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''))
+    .join('\n');
+
+  const phoneDigits = normalizePhoneDigits(phone);
   const mailtoUrl = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
   const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(to)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  const whatsappUrl = phoneDigits
+    ? `https://wa.me/${phoneDigits}?text=${encodeURIComponent(whatsappMessage)}`
+    : `https://wa.me/?text=${encodeURIComponent(whatsappMessage)}`;
+  const smsUrl = phone
+    ? `sms:${encodeURIComponent(phone)}?body=${encodeURIComponent(smsMessage)}`
+    : `sms:?body=${encodeURIComponent(smsMessage)}`;
 
   return {
     to,
+    phone,
     detectedEmails: extracted.emails,
+    detectedPhones: extracted.phones,
     recruiterName: greetingName,
     companyInfo: companyHook || extracted.summary || '',
     companyWebsite: extracted.website || '',
     subject,
     body,
+    whatsappMessage,
+    smsMessage,
+    followUpSubject,
+    followUpBody,
     matchedSkills: skillList,
     mailtoUrl,
     gmailUrl,
+    whatsappUrl,
+    smsUrl,
   };
 }

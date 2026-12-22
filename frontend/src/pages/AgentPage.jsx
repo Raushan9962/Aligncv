@@ -27,12 +27,14 @@ export default function AgentPage({ profile, backendStatus, onOpenResume, onRuns
     smtpPort: 587,
     smtpUser: '',
     hasGeminiKey: false,
+    hasGroqKey: false,
     hasOpenaiKey: false,
     hasSmtpPass: false,
   });
   const [activeProvider, setActiveProvider] = useState('local');
   const [activeModel, setActiveModel] = useState(null);
   const [geminiApiKey, setGeminiApiKey] = useState('');
+  const [groqApiKey, setGroqApiKey] = useState('');
   const [openaiApiKey, setOpenaiApiKey] = useState('');
   const [smtpPass, setSmtpPass] = useState('');
   const [saving, setSaving] = useState(false);
@@ -78,6 +80,7 @@ export default function AgentPage({ profile, backendStatus, onOpenResume, onRuns
         smtpPort: settings.smtpPort,
         smtpUser: settings.smtpUser,
         ...(geminiApiKey.trim() ? { geminiApiKey: geminiApiKey.trim() } : {}),
+        ...(groqApiKey.trim() ? { groqApiKey: groqApiKey.trim() } : {}),
         ...(openaiApiKey.trim() ? { openaiApiKey: openaiApiKey.trim() } : {}),
         ...(smtpPass.trim() ? { smtpPass: smtpPass.trim() } : {}),
       });
@@ -85,6 +88,7 @@ export default function AgentPage({ profile, backendStatus, onOpenResume, onRuns
       setActiveProvider(res.activeProvider);
       setActiveModel(res.activeModel);
       setGeminiApiKey('');
+      setGroqApiKey('');
       setOpenaiApiKey('');
       setSmtpPass('');
       notify('AI Agent settings saved securely.');
@@ -232,8 +236,9 @@ export default function AgentPage({ profile, backendStatus, onOpenResume, onRuns
                   value={settings.provider}
                   onChange={(e) => setSettings((s) => ({ ...s, provider: e.target.value }))}
                 >
-                  <option value="auto">Auto (Gemini → OpenAI → Local)</option>
+                  <option value="auto">Auto (Gemini → Groq → OpenAI → Local)</option>
                   <option value="gemini">Google Gemini</option>
+                  <option value="groq">Groq (Fast LLM)</option>
                   <option value="openai">OpenAI</option>
                   <option value="local">Local ATS Rules (No API key)</option>
                 </select>
@@ -242,11 +247,11 @@ export default function AgentPage({ profile, backendStatus, onOpenResume, onRuns
                 label="Model override (optional)"
                 value={settings.model}
                 onChange={(e) => setSettings((s) => ({ ...s, model: e.target.value }))}
-                placeholder="e.g. gemini-2.5-flash or gpt-4o-mini"
+                placeholder="e.g. openai/gpt-oss-120b or gemini-2.5-flash"
               />
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3 sm:grid-cols-3">
               <Field
                 label={`Google Gemini API Key ${settings.hasGeminiKey ? '(Saved ✓)' : ''}`}
                 type="password"
@@ -254,6 +259,14 @@ export default function AgentPage({ profile, backendStatus, onOpenResume, onRuns
                 value={geminiApiKey}
                 onChange={(e) => setGeminiApiKey(e.target.value)}
                 placeholder={settings.hasGeminiKey ? '•••••••• (enter to replace)' : 'AIza...'}
+              />
+              <Field
+                label={`Groq API Key ${settings.hasGroqKey ? '(Saved ✓)' : ''}`}
+                type="password"
+                icon={KeyRound}
+                value={groqApiKey}
+                onChange={(e) => setGroqApiKey(e.target.value)}
+                placeholder={settings.hasGroqKey ? '•••••••• (enter to replace)' : 'gsk_...'}
               />
               <Field
                 label={`OpenAI API Key ${settings.hasOpenaiKey ? '(Saved ✓)' : ''}`}

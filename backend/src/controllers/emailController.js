@@ -16,6 +16,7 @@ export function draftApplicationEmail(req, res) {
     company: String(req.body?.company || '').slice(0, 200),
     jdText: String(req.body?.jdText || '').slice(0, MAX_TEXT_CHARS),
     recipientEmail: String(req.body?.recipientEmail || '').slice(0, 200),
+    recipientPhone: String(req.body?.recipientPhone || '').slice(0, 60),
     recruiterName: String(req.body?.recruiterName || '').slice(0, 150),
     companyInfo: String(req.body?.companyInfo || '').slice(0, 1000),
     jobUrl: String(req.body?.jobUrl || '').slice(0, 1000),

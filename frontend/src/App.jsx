@@ -8,6 +8,7 @@ import { DEMO_PROFILE, SAMPLE_JD, STORAGE_KEY } from './constants/demoProfile.js
 import AuthPage from './pages/AuthPage.jsx';
 import AgentPage from './pages/AgentPage.jsx';
 import HistoryPage from './pages/HistoryPage.jsx';
+import OutreachPage from './pages/OutreachPage.jsx';
 import OverviewPage from './pages/OverviewPage.jsx';
 import ProfilePage from './pages/ProfilePage.jsx';
 import AnalysisStep from './pages/builder/AnalysisStep.jsx';
@@ -48,6 +49,7 @@ export default function App() {
   const [buildLoading, setBuildLoading] = useState(false);
   const [backendStatus, setBackendStatus] = useState('connecting');
   const [backendReady, setBackendReady] = useState(false);
+  const [pendingOutreachCount, setPendingOutreachCount] = useState(0);
   const toastTimer = useRef(null);
 
   useEffect(() => {
@@ -70,13 +72,21 @@ export default function App() {
     setBackendStatus('connecting');
     setBackendReady(false);
     try {
-      const [remoteProfile, remoteHistory] = await Promise.all([api.getProfile(), api.listResumes()]);
+      const [remoteProfile, remoteHistory, remoteOutreach] = await Promise.all([
+        api.getProfile(),
+        api.listResumes(),
+        api.listOutreach().catch(() => null),
+      ]);
+      if (remoteOutreach?.stats) {
+        setPendingOutreachCount(remoteOutreach.stats.pendingReview ?? 0);
+      }
       if (remoteProfile.initialized) {
         setProfile(remoteProfile.profile);
         setProfileIsDemo(!!remoteProfile.profileIsDemo);
         setHistory(remoteHistory);
         const params = new URLSearchParams(window.location.search);
         const requestedId = params.get('resumeId');
+        const requestedPage = params.get('page');
         const match = requestedId && remoteHistory.find((item) => item.id === requestedId);
         if (match) {
           setDraft({
@@ -96,6 +106,10 @@ export default function App() {
           });
           setStep(4);
           setPage('create');
+        } else if (requestedPage === 'outreach') {
+          setPage('outreach');
+        } else if (requestedPage === 'agent') {
+          setPage('agent');
         }
       } else {
         const initialProfile = createBlankProfile(user);
@@ -184,12 +198,32 @@ export default function App() {
     setPage('overview');
   };
 
-  const navigate = (nextPage) => {
+  const navigate = (nextPage, push = true) => {
     if (nextPage !== 'profile' && nextPage !== 'create') setProfileReturn(false);
     setPage(nextPage);
     setMobileOpen(false);
+    if (push && typeof window !== 'undefined' && window.history?.pushState) {
+      const url = new URL(window.location.href);
+      if (nextPage === 'overview') url.searchParams.delete('page');
+      else url.searchParams.set('page', nextPage);
+      url.searchParams.delete('resumeId');
+      window.history.pushState({ page: nextPage }, '', `${url.pathname}${url.search}`);
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  useEffect(() => {
+    const onPopState = (event) => {
+      const params = new URLSearchParams(window.location.search);
+      const fromUrl = params.get('page');
+      const allowed = new Set(['overview', 'agent', 'outreach', 'resumes', 'profile', 'create']);
+      const target = allowed.has(event.state?.page) ? event.state.page : allowed.has(fromUrl) ? fromUrl : 'overview';
+      setPage(target);
+      setMobileOpen(false);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const updateProfile = (path, value) => {
     setProfile((current) => {
@@ -323,6 +357,14 @@ export default function App() {
         atsReview: res.atsReview || null,
         providerUsed: res.providerUsed || '',
       }));
+      if (res.outreachItem) {
+        try {
+          const outreachRes = await api.listOutreach();
+          setPendingOutreachCount(outreachRes?.stats?.pendingReview ?? 0);
+        } catch {
+          /* ignore */
+        }
+      }
       setStep(4);
       window.scrollTo({ top: 0, behavior: 'smooth' });
       notify(
@@ -668,11 +710,13 @@ export default function App() {
       ? 'Overview'
       : page === 'agent'
         ? 'AI Agent'
-        : page === 'resumes'
-          ? 'My resumes'
-          : page === 'profile'
-            ? 'Master profile'
-            : 'Create resume';
+        : page === 'outreach'
+          ? 'Outreach Hub'
+          : page === 'resumes'
+            ? 'My resumes'
+            : page === 'profile'
+              ? 'Master profile'
+              : 'Create resume';
   const stepNames = ['Resume & profile', 'Job description', 'Match analysis', 'Review & export'];
 
   return (
@@ -680,6 +724,7 @@ export default function App() {
       <Sidebar
         page={page}
         historyCount={history.length}
+        pendingOutreachCount={pendingOutreachCount}
         backendStatus={backendStatus}
         profile={profile}
         currentUser={currentUser}
@@ -722,11 +767,39 @@ export default function App() {
               onOpenResume={openSavedResume}
               onRunsSynced={async () => {
                 try {
-                  setHistory(await api.listResumes());
+                  const [h, o] = await Promise.all([api.listResumes(), api.listOutreach().catch(() => null)]);
+                  setHistory(h);
+                  if (o?.stats) setPendingOutreachCount(o.stats.pendingReview ?? 0);
                 } catch {
                   /* ignore */
                 }
               }}
+              notify={notify}
+            />
+          )}
+
+          {page === 'outreach' && (
+            <OutreachPage
+              backendStatus={backendStatus}
+              onOpenResumeById={async (resumeId) => {
+                let target = history.find((item) => item.id === resumeId);
+                if (!target && backendStatus === 'connected') {
+                  try {
+                    const latest = await api.listResumes();
+                    setHistory(latest);
+                    target = latest.find((item) => item.id === resumeId);
+                  } catch {
+                    /* ignore */
+                  }
+                }
+                if (target) {
+                  openSavedResume(target);
+                } else {
+                  notify('Saved resume not found for this outreach entry.', 'error');
+                }
+              }}
+              onQueueChanged={(count) => setPendingOutreachCount(count)}
+              onNavigateAgent={() => navigate('agent')}
               notify={notify}
             />
           )}

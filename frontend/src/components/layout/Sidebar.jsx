@@ -1,4 +1,4 @@
-import { Bot, Files, LayoutDashboard, LogOut, Plus, ShieldCheck, UserRound } from 'lucide-react';
+import { Bot, Files, LayoutDashboard, LogOut, Plus, Send, ShieldCheck, UserRound } from 'lucide-react';
 import { initials } from '../../utils/helpers.js';
 
 function NavItem({ active, icon: Icon, label, count, onClick }) {
@@ -23,6 +23,7 @@ function NavItem({ active, icon: Icon, label, count, onClick }) {
 export default function Sidebar({
   page,
   historyCount,
+  pendingOutreachCount = 0,
   backendStatus,
   profile,
   currentUser,
@@ -52,6 +53,13 @@ export default function Sidebar({
         <nav className="space-y-1" aria-label="Main navigation">
           <NavItem active={page === 'overview'} icon={LayoutDashboard} label="Overview" onClick={() => onNavigate('overview')} />
           <NavItem active={page === 'agent'} icon={Bot} label="AI Agent" onClick={() => onNavigate('agent')} />
+          <NavItem
+            active={page === 'outreach'}
+            icon={Send}
+            label="Outreach Hub"
+            count={pendingOutreachCount || undefined}
+            onClick={() => onNavigate('outreach')}
+          />
           <NavItem active={page === 'resumes'} icon={Files} label="My resumes" count={historyCount} onClick={() => onNavigate('resumes')} />
           <NavItem active={page === 'profile'} icon={UserRound} label="Master profile" onClick={() => onNavigate('profile')} />
         </nav>

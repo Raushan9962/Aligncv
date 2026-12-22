@@ -5,6 +5,7 @@ const DEFAULT_SETTINGS = {
   provider: 'auto',
   geminiApiKey: '',
   openaiApiKey: '',
+  groqApiKey: '',
   model: '',
   autoPilot: true,
   minMatchScore: 1,
@@ -24,6 +25,7 @@ export function getAgentSettingsRaw(userId) {
     provider: row.provider || 'auto',
     geminiApiKey: row.gemini_api_key || '',
     openaiApiKey: row.openai_api_key || '',
+    groqApiKey: row.groq_api_key || '',
     model: row.model || '',
     autoPilot: Boolean(row.auto_pilot),
     minMatchScore: Number(row.min_match_score ?? 1),
@@ -39,6 +41,7 @@ export function getAgentSettingsRaw(userId) {
 export function sanitizeAgentSettings(raw) {
   const hasEnvGemini = Boolean(process.env.GEMINI_API_KEY);
   const hasEnvOpenai = Boolean(process.env.OPENAI_API_KEY);
+  const hasEnvGroq = Boolean(process.env.GROQ_API_KEY);
   const hasEnvSmtp = Boolean(process.env.ALIGNCV_SMTP_USER && process.env.ALIGNCV_SMTP_PASS);
   return {
     provider: raw.provider,
@@ -51,6 +54,7 @@ export function sanitizeAgentSettings(raw) {
     smtpUser: raw.smtpUser || process.env.ALIGNCV_SMTP_USER || '',
     hasGeminiKey: Boolean(raw.geminiApiKey || hasEnvGemini),
     hasOpenaiKey: Boolean(raw.openaiApiKey || hasEnvOpenai),
+    hasGroqKey: Boolean(raw.groqApiKey || hasEnvGroq),
     hasSmtpPass: Boolean(raw.smtpPass || hasEnvSmtp),
     updatedAt: raw.updatedAt || null,
   };
@@ -58,7 +62,7 @@ export function sanitizeAgentSettings(raw) {
 
 export function upsertAgentSettings(userId, patch = {}) {
   const current = getAgentSettingsRaw(userId);
-  const allowedProviders = new Set(['auto', 'gemini', 'openai', 'local']);
+  const allowedProviders = new Set(['auto', 'gemini', 'groq', 'openai', 'local']);
   const next = {
     provider: allowedProviders.has(patch.provider) ? patch.provider : current.provider,
     geminiApiKey:
@@ -73,6 +77,12 @@ export function upsertAgentSettings(userId, patch = {}) {
         : typeof patch.openaiApiKey === 'string' && patch.openaiApiKey.trim()
           ? patch.openaiApiKey.trim()
           : current.openaiApiKey,
+    groqApiKey:
+      patch.clearGroqKey
+        ? ''
+        : typeof patch.groqApiKey === 'string' && patch.groqApiKey.trim()
+          ? patch.groqApiKey.trim()
+          : current.groqApiKey,
     model: typeof patch.model === 'string' ? patch.model.trim().slice(0, 120) : current.model,
     autoPilot: patch.autoPilot !== undefined ? Boolean(patch.autoPilot) : current.autoPilot,
     minMatchScore:
@@ -95,14 +105,15 @@ export function upsertAgentSettings(userId, patch = {}) {
   getDb()
     .prepare(
       `INSERT INTO agent_settings(
-        user_id, provider, gemini_api_key, openai_api_key, model,
+        user_id, provider, gemini_api_key, openai_api_key, groq_api_key, model,
         auto_pilot, min_match_score, only_matched_skills,
         smtp_host, smtp_port, smtp_user, smtp_pass, updated_at
-      ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(user_id) DO UPDATE SET
         provider = excluded.provider,
         gemini_api_key = excluded.gemini_api_key,
         openai_api_key = excluded.openai_api_key,
+        groq_api_key = excluded.groq_api_key,
         model = excluded.model,
         auto_pilot = excluded.auto_pilot,
         min_match_score = excluded.min_match_score,
@@ -118,6 +129,7 @@ export function upsertAgentSettings(userId, patch = {}) {
       next.provider,
       next.geminiApiKey,
       next.openaiApiKey,
+      next.groqApiKey,
       next.model,
       next.autoPilot ? 1 : 0,
       next.minMatchScore,

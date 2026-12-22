@@ -20,6 +20,9 @@ const state = {
   jobUrl: '',
   recipientEmail: '',
   companyEmails: [],
+  recipientPhone: '',
+  companyPhones: [],
+  companyWebsite: '',
   recruiterName: '',
   companyInfo: '',
   authMode: 'login',
@@ -158,11 +161,17 @@ function renderEmailCard(emailDraft) {
       </button>
     </div>
     ${state.companyInfo ? `<div class="muted">${escapeHtml(state.companyInfo.slice(0, 160))}${state.companyInfo.length > 160 ? '…' : ''}</div>` : ''}
-    <div>
-      <label class="label">Company / HR Email ${state.companyEmails?.length ? '(Detected)' : '(Optional)'}</label>
-      <input class="input" id="email-to-input" type="email" value="${escapeHtml(draft?.to ?? state.recipientEmail ?? '')}" placeholder="hr@company.com" />
-      ${state.companyEmails?.length > 1 ? `<div class="chips" style="margin-top:5px;">${state.companyEmails.map((em) => `<button type="button" class="chip hit pick-email-chip" data-email="${escapeHtml(em)}" style="border:none;cursor:pointer;">${escapeHtml(em)}</button>`).join('')}</div>` : ''}
+    <div class="row">
+      <div>
+        <label class="label">Company / HR Email ${state.companyEmails?.length ? '(Detected)' : '(Optional)'}</label>
+        <input class="input" id="email-to-input" type="email" value="${escapeHtml(draft?.to ?? state.recipientEmail ?? '')}" placeholder="hr@company.com" />
+      </div>
+      <div>
+        <label class="label">Phone / WhatsApp ${state.companyPhones?.length ? '(Detected)' : '(Optional)'}</label>
+        <input class="input" id="phone-to-input" value="${escapeHtml(draft?.phone ?? state.recipientPhone ?? '')}" placeholder="+91 98765 43210" />
+      </div>
     </div>
+    ${state.companyEmails?.length > 1 ? `<div class="chips" style="margin-top:5px;">${state.companyEmails.map((em) => `<button type="button" class="chip hit pick-email-chip" data-email="${escapeHtml(em)}" style="border:none;cursor:pointer;">${escapeHtml(em)}</button>`).join('')}</div>` : ''}
     ${draft ? `
       <div>
         <label class="label">Subject</label>
@@ -172,9 +181,22 @@ function renderEmailCard(emailDraft) {
         <label class="label">Email Body</label>
         <textarea class="textarea" id="email-body-input" style="min-height:95px;">${escapeHtml(draft.body)}</textarea>
       </div>
+      ${draft.whatsappMessage ? `
+        <div>
+          <label class="label">WhatsApp Message</label>
+          <textarea class="textarea" id="wa-body-input" style="min-height:56px;">${escapeHtml(draft.whatsappMessage)}</textarea>
+        </div>
+      ` : ''}
+      ${draft.smsMessage ? `
+        <div>
+          <label class="label">SMS Message</label>
+          <textarea class="textarea" id="sms-body-input" style="min-height:46px;">${escapeHtml(draft.smsMessage)}</textarea>
+        </div>
+      ` : ''}
       <div class="actions">
-        <button class="btn btn-primary" id="open-gmail-btn">Send via Gmail</button>
-        <button class="btn btn-secondary" id="open-mailto-btn">Mail App</button>
+        <button class="btn btn-primary" id="open-gmail-btn">Gmail</button>
+        <button class="btn btn-secondary" id="open-wa-btn">WhatsApp</button>
+        <button class="btn btn-secondary" id="open-sms-btn">SMS</button>
         <button class="btn btn-secondary" id="copy-email-btn">Copy</button>
       </div>
       <button class="btn btn-secondary" id="send-smtp-btn">Send Directly with .docx Attachment</button>
@@ -191,11 +213,21 @@ function renderEmailCard(emailDraft) {
     state.recipientEmail = e.target.value;
     if (state.emailDraft) state.emailDraft.to = e.target.value;
   });
+  el('phone-to-input')?.addEventListener('input', (e) => {
+    state.recipientPhone = e.target.value;
+    if (state.emailDraft) state.emailDraft.phone = e.target.value;
+  });
   el('email-subject-input')?.addEventListener('input', (e) => {
     if (state.emailDraft) state.emailDraft.subject = e.target.value;
   });
   el('email-body-input')?.addEventListener('input', (e) => {
     if (state.emailDraft) state.emailDraft.body = e.target.value;
+  });
+  el('wa-body-input')?.addEventListener('input', (e) => {
+    if (state.emailDraft) state.emailDraft.whatsappMessage = e.target.value;
+  });
+  el('sms-body-input')?.addEventListener('input', (e) => {
+    if (state.emailDraft) state.emailDraft.smsMessage = e.target.value;
   });
   card.querySelectorAll('.pick-email-chip').forEach((chip) => {
     chip.addEventListener('click', () => {
@@ -216,8 +248,10 @@ function renderEmailCard(emailDraft) {
         company: el('company-input').value.trim(),
         jdText: el('jd-input').value.trim(),
         recipientEmail: state.recipientEmail,
+        recipientPhone: state.recipientPhone,
         recruiterName: state.recruiterName,
         companyInfo: state.companyInfo,
+        companyWebsite: state.companyWebsite,
         jobUrl: state.jobUrl,
       });
       state.smtpConfigured = Boolean(res.smtpConfigured);
@@ -236,11 +270,24 @@ function renderEmailCard(emailDraft) {
     chrome.tabs.create({ url });
   });
 
-  el('open-mailto-btn')?.addEventListener('click', () => {
-    const to = (state.emailDraft?.to || state.recipientEmail || '').trim();
-    const subject = state.emailDraft?.subject || '';
-    const body = state.emailDraft?.body || '';
-    chrome.tabs.create({ url: `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}` });
+  el('open-wa-btn')?.addEventListener('click', () => {
+    const digits = (state.emailDraft?.phone || state.recipientPhone || '').replace(/\D/g, '');
+    const normalized = digits.length === 10 ? `91${digits}` : digits;
+    const text = state.emailDraft?.whatsappMessage || '';
+    const url = normalized
+      ? `https://wa.me/${normalized}?text=${encodeURIComponent(text)}`
+      : `https://wa.me/?text=${encodeURIComponent(text)}`;
+    chrome.tabs.create({ url });
+  });
+
+  el('open-sms-btn')?.addEventListener('click', () => {
+    const digits = (state.emailDraft?.phone || state.recipientPhone || '').replace(/\D/g, '');
+    const normalized = digits.length === 10 ? `91${digits}` : digits;
+    const text = state.emailDraft?.smsMessage || '';
+    const url = normalized
+      ? `sms:${normalized}?body=${encodeURIComponent(text)}`
+      : `sms:?body=${encodeURIComponent(text)}`;
+    chrome.tabs.create({ url });
   });
 
   el('copy-email-btn')?.addEventListener('click', async () => {
@@ -306,7 +353,7 @@ async function checkBackend() {
     badge.className = 'badge err';
     badge.textContent = 'API Offline';
     updateAuthUI(false, null);
-    setStatus(`Backend unreachable (${error.message}). Make sure uvicorn is running on port 8000.`, 'err');
+    setStatus(`Backend unreachable (${error.message}). Make sure the Express backend is running on port 8000.`, 'err');
   }
 }
 
@@ -330,6 +377,9 @@ async function readActiveTabJob() {
     state.jobUrl = result.url || tab.url || '';
     state.recipientEmail = result.recipientEmail || '';
     state.companyEmails = result.companyEmails || [];
+    state.recipientPhone = result.recipientPhone || '';
+    state.companyPhones = result.companyPhones || [];
+    state.companyWebsite = result.companyWebsite || '';
     state.recruiterName = result.recruiterName || '';
     state.companyInfo = result.companyInfo || '';
     el('platform-badge').textContent = state.platform;
@@ -435,6 +485,9 @@ async function init() {
   el('open-webapp-btn').addEventListener('click', () => {
     sendBg({ type: 'ALIGNCV_OPEN_WEBAPP', resumeId: state.savedRecord?.id });
   });
+  el('open-outreach-btn').addEventListener('click', () => {
+    sendBg({ type: 'ALIGNCV_OPEN_WEBAPP', page: 'outreach' });
+  });
 
   el('analyze-btn').addEventListener('click', async () => {
     const jdText = el('jd-input').value.trim();
@@ -476,8 +529,10 @@ async function init() {
         jobUrl: state.jobUrl,
         platform: state.platform,
         recipientEmail: state.recipientEmail,
+        recipientPhone: state.recipientPhone,
         recruiterName: state.recruiterName,
         companyInfo: state.companyInfo,
+        companyWebsite: state.companyWebsite,
         savedId: state.savedRecord?.id,
         requireMatch: false,
       });
@@ -489,9 +544,11 @@ async function init() {
       renderResult(res.record, res.tailored);
       renderEmailCard(res.emailDraft);
       setStatus(
-        res.autoSent
-          ? `AI Agent (${res.providerUsed}) built A4 resume & auto-sent email to ${res.emailDraft?.to}!`
-          : `AI Agent (${res.providerUsed}) finished — ATS ${res.atsReview?.atsScore ?? 0}/100!`,
+        res.duplicatePrevented
+          ? `Already contacted ${res.emailDraft?.to} earlier — duplicate email skipped!`
+          : res.autoSent
+            ? `AI Agent (${res.providerUsed}) built A4 resume & auto-sent email to ${res.emailDraft?.to}!`
+            : `AI Agent (${res.providerUsed}) queued outreach & built A4 resume (ATS ${res.atsReview?.atsScore ?? 0}/100)!`,
         'ok',
       );
     } catch (error) {

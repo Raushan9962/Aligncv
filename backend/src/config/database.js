@@ -76,6 +76,7 @@ export function getDb() {
       provider TEXT NOT NULL DEFAULT 'auto',
       gemini_api_key TEXT NOT NULL DEFAULT '',
       openai_api_key TEXT NOT NULL DEFAULT '',
+      groq_api_key TEXT NOT NULL DEFAULT '',
       model TEXT NOT NULL DEFAULT '',
       auto_pilot INTEGER NOT NULL DEFAULT 1,
       min_match_score INTEGER NOT NULL DEFAULT 1,
@@ -103,10 +104,42 @@ export function getDb() {
       trace_json TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS outreach_items (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      resume_id TEXT,
+      job_url TEXT NOT NULL DEFAULT '',
+      platform TEXT NOT NULL DEFAULT '',
+      title TEXT NOT NULL DEFAULT '',
+      company TEXT NOT NULL DEFAULT '',
+      recruiter_name TEXT NOT NULL DEFAULT '',
+      recipient_email TEXT NOT NULL DEFAULT '',
+      recipient_phone TEXT NOT NULL DEFAULT '',
+      company_website TEXT NOT NULL DEFAULT '',
+      match_score INTEGER NOT NULL DEFAULT 0,
+      ats_score INTEGER NOT NULL DEFAULT 0,
+      email_subject TEXT NOT NULL DEFAULT '',
+      email_body TEXT NOT NULL DEFAULT '',
+      whatsapp_message TEXT NOT NULL DEFAULT '',
+      sms_message TEXT NOT NULL DEFAULT '',
+      follow_up_subject TEXT NOT NULL DEFAULT '',
+      follow_up_body TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending_review',
+      last_error TEXT NOT NULL DEFAULT '',
+      sent_at TEXT,
+      follow_up_at TEXT,
+      responded_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
   const cols = db.prepare('PRAGMA table_info(resumes)').all();
   if (!cols.some((col) => col.name === 'user_id')) {
     db.exec('ALTER TABLE resumes ADD COLUMN user_id TEXT');
+  }
+  const agentCols = db.prepare('PRAGMA table_info(agent_settings)').all();
+  if (!agentCols.some((col) => col.name === 'groq_api_key')) {
+    db.exec("ALTER TABLE agent_settings ADD COLUMN groq_api_key TEXT NOT NULL DEFAULT ''");
   }
   dbInstance = db;
   dbInstancePath = targetPath;

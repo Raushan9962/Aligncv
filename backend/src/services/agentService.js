@@ -5,8 +5,10 @@ import {
   getAgentSettingsRaw,
   hasAutoSentEmailForJob,
 } from '../models/agentModel.js';
+import { hasSentToRecruiter, upsertOutreachItem } from '../models/outreachModel.js';
 import { upsertResumeForUser } from '../models/resumeModel.js';
 import { isSmtpConfigured, sendApplicationEmail } from './emailService.js';
+import { enrichCompanyContacts } from './enrichmentService.js';
 import { createDocx } from './fileService.js';
 import { generateStructuredJson, resolveActiveProvider } from './llmService.js';
 import {
@@ -14,6 +16,7 @@ import {
   buildApplicationEmail,
   extractCompanyInfoFromJd,
   normalize,
+  normalizePhoneDigits,
   tailorProfile,
 } from './tailorService.js';
 
@@ -107,11 +110,14 @@ export async function executeCareerAgent({
   jobUrl = '',
   platform = '',
   recipientEmail = '',
+  recipientPhone = '',
+  companyWebsite = '',
   recruiterName = '',
   companyInfo = '',
   savedId = '',
   forceCreate = false,
   autoSendOverride = null,
+  skipEnrichment = false,
 }) {
   const settings = getAgentSettingsRaw(userId);
   const trace = [];
@@ -119,9 +125,11 @@ export async function executeCareerAgent({
     trace.push({ step, status, detail, timestamp: utcNow() });
   };
 
-  // Step 1: Job & Company Intelligence
+  // Step 1: Job & Company Intelligence + Official Website Contact Enrichment
   const intel = extractCompanyInfoFromJd(jdText, company, jobUrl);
-  const resolvedTo = String(recipientEmail || intel.primaryEmail || '').trim();
+  let resolvedTo = String(recipientEmail || intel.primaryEmail || '').trim();
+  let resolvedPhone = String(recipientPhone || intel.primaryPhone || '').trim();
+  let resolvedWebsite = String(companyWebsite || intel.website || '').trim();
   const resolvedRecruiter = String(recruiterName || intel.recruiterName || '').trim();
   const resolvedCompanyInfo = String(companyInfo || intel.summary || '').trim();
   const resolvedTitle =
@@ -131,13 +139,26 @@ export async function executeCareerAgent({
       ?.trim()
       .slice(0, 70) ||
     profile?.personal?.role ||
-    'Target Role';
+    'Full Stack Developer';
   const resolvedCompany = String(company || intel.company || '').trim();
+
+  if (!skipEnrichment && (!resolvedTo || !resolvedPhone) && (resolvedWebsite || resolvedCompany)) {
+    const enriched = await enrichCompanyContacts({
+      company: resolvedCompany,
+      companyWebsite: resolvedWebsite,
+      jdText,
+      existingEmail: resolvedTo,
+      existingPhone: resolvedPhone,
+    });
+    if (!resolvedTo && enriched.primaryEmail) resolvedTo = enriched.primaryEmail;
+    if (!resolvedPhone && enriched.primaryPhone) resolvedPhone = enriched.primaryPhone;
+    if (!resolvedWebsite && enriched.companyWebsite) resolvedWebsite = enriched.companyWebsite;
+  }
 
   addStep(
     'Job & Company Intel',
     'done',
-    `Target: ${resolvedTitle}${resolvedCompany ? ` @ ${resolvedCompany}` : ''}${resolvedTo ? ` · Email: ${resolvedTo}` : ' · No HR email detected'}`,
+    `Target: ${resolvedTitle}${resolvedCompany ? ` @ ${resolvedCompany}` : ''}${resolvedTo ? ` · Email: ${resolvedTo}` : ''}${resolvedPhone ? ` · Phone: ${resolvedPhone}` : ''}${!resolvedTo && !resolvedPhone ? ' · No direct HR contact listed' : ''}`,
   );
 
   // Step 2: Fit & Skill Gap Evaluation
@@ -199,8 +220,8 @@ export async function executeCareerAgent({
 STRICT RULES:
 1. NEVER invent employers, job titles, dates, degrees, metrics, or skills that are not in the user's Master Profile.
 2. You may only refine wording of the Professional Summary and existing Experience bullet points to align with the job description, and select/order skills from the user's profile.
-3. Also write a concise, persuasive application email tailored to the company and job description using the user's real highlights.
-4. Return ONLY valid JSON with keys: "summary" (string), "skills" (string[]), "experience" (array of {role, company, dates, location, bullets}), "emailSubject" (string), "emailBody" (string).`;
+3. Also write a concise, persuasive interview request email, WhatsApp message, and SMS message tailored to the company and job description using the user's real experience, technical skills, and relevant projects.
+4. Return ONLY valid JSON with keys: "summary" (string), "skills" (string[]), "experience" (array of {role, company, dates, location, bullets}), "emailSubject" (string), "emailBody" (string), "whatsappMessage" (string), "smsMessage" (string).`;
 
       const userPrompt = JSON.stringify({
         targetRole: resolvedTitle,
@@ -222,6 +243,8 @@ STRICT RULES:
           aiEmailDraft = {
             subject: String(llmRes.data.emailSubject).trim(),
             body: String(llmRes.data.emailBody).trim(),
+            whatsappMessage: llmRes.data.whatsappMessage ? String(llmRes.data.whatsappMessage).trim() : '',
+            smsMessage: llmRes.data.smsMessage ? String(llmRes.data.smsMessage).trim() : '',
           };
         }
       }
@@ -302,7 +325,7 @@ Return ONLY valid JSON with keys: "summary", "skills", "experience".`;
     createdAt: utcNow(),
   });
 
-  // Step 5: Draft Personalized Outreach Email + Optional Auto-Pilot Send
+  // Step 5: Draft Personalized Interview Request Email + WhatsApp + SMS + Queue + Optional Auto-Pilot Send
   const baseEmail = buildApplicationEmail({
     profile,
     tailored: finalTailored,
@@ -311,6 +334,7 @@ Return ONLY valid JSON with keys: "summary", "skills", "experience".`;
     company: resolvedCompany,
     jdText,
     recipientEmail: resolvedTo,
+    recipientPhone: resolvedPhone,
     recruiterName: resolvedRecruiter,
     companyInfo: resolvedCompanyInfo,
     jobUrl,
@@ -320,9 +344,19 @@ Return ONLY valid JSON with keys: "summary", "skills", "experience".`;
     ...baseEmail,
     subject: aiEmailDraft?.subject || baseEmail.subject,
     body: aiEmailDraft?.body || baseEmail.body,
+    whatsappMessage: aiEmailDraft?.whatsappMessage || baseEmail.whatsappMessage,
+    smsMessage: aiEmailDraft?.smsMessage || baseEmail.smsMessage,
+    companyWebsite: resolvedWebsite || baseEmail.companyWebsite,
   };
+  const phoneDigits = normalizePhoneDigits(emailDraft.phone);
   emailDraft.mailtoUrl = `mailto:${encodeURIComponent(emailDraft.to)}?subject=${encodeURIComponent(emailDraft.subject)}&body=${encodeURIComponent(emailDraft.body)}`;
   emailDraft.gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(emailDraft.to)}&su=${encodeURIComponent(emailDraft.subject)}&body=${encodeURIComponent(emailDraft.body)}`;
+  emailDraft.whatsappUrl = phoneDigits
+    ? `https://wa.me/${phoneDigits}?text=${encodeURIComponent(emailDraft.whatsappMessage)}`
+    : `https://wa.me/?text=${encodeURIComponent(emailDraft.whatsappMessage)}`;
+  emailDraft.smsUrl = emailDraft.phone
+    ? `sms:${encodeURIComponent(emailDraft.phone)}?body=${encodeURIComponent(emailDraft.smsMessage)}`
+    : `sms:?body=${encodeURIComponent(emailDraft.smsMessage)}`;
 
   const smtpConfig = {
     host: settings.smtpHost,
@@ -332,11 +366,12 @@ Return ONLY valid JSON with keys: "summary", "skills", "experience".`;
   };
   const smtpReady = isSmtpConfigured(smtpConfig);
   const autoPilotEnabled = autoSendOverride !== null ? Boolean(autoSendOverride) : settings.autoPilot;
+  const duplicateRecruiter = hasSentToRecruiter(userId, emailDraft.to, jobUrl) || hasAutoSentEmailForJob(userId, jobUrl, emailDraft.to);
 
   let autoSent = false;
   if (autoPilotEnabled && emailDraft.to && smtpReady) {
-    if (hasAutoSentEmailForJob(userId, jobUrl, emailDraft.to)) {
-      addStep('Auto-Pilot Outreach', 'skipped', `Already emailed ${emailDraft.to} for this job URL (duplicate prevented).`);
+    if (duplicateRecruiter) {
+      addStep('Auto-Pilot Outreach', 'skipped', `Already emailed ${emailDraft.to || 'this recruiter'} (duplicate prevented).`);
     } else {
       try {
         const buffer = await createDocx(record);
@@ -361,19 +396,47 @@ Return ONLY valid JSON with keys: "summary", "skills", "experience".`;
           applicationStatus: 'Applied',
           appliedAt: utcNow(),
         });
-        addStep('Auto-Pilot Outreach', 'done', `Sent application email + A4 ${slug}.docx to ${emailDraft.to}.`);
+        addStep('Auto-Pilot Outreach', 'done', `Sent interview email + A4 ${slug}.docx to ${emailDraft.to}.`);
       } catch (error) {
-        addStep('Auto-Pilot Outreach', 'failed', `Auto-send failed (${error.message}); email draft saved.`);
+        addStep('Auto-Pilot Outreach', 'failed', `Auto-send failed (${error.message}); queued in Outreach Hub.`);
       }
     }
   } else {
-    const reason = !emailDraft.to
-      ? 'No HR email found on job — draft ready to copy or enter recipient.'
-      : !smtpReady
-        ? 'Email drafted (configure SMTP for 1-click auto-send, or click Open in Gmail).'
-        : 'Auto-pilot off — email draft ready for your approval.';
-    addStep('Outreach Draft', 'done', reason);
+    const reason = duplicateRecruiter
+      ? `Already sent to ${emailDraft.to} earlier — duplicate email prevented.`
+      : !emailDraft.to
+        ? 'No HR email found yet — WhatsApp/SMS & Outreach Queue ready.'
+        : !smtpReady
+          ? 'Email, WhatsApp & SMS queued in Outreach Hub (click Send All Emails or Open in Gmail).'
+          : 'Auto-pilot off — queued in Outreach Hub for your review.';
+    addStep('Outreach Queue', 'done', reason);
   }
+
+  const followUpAt = autoSent
+    ? new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString().replace(/\.\d{3}Z$/, '+00:00')
+    : null;
+  const outreachItem = upsertOutreachItem(userId, {
+    resumeId: record.id,
+    jobUrl,
+    platform,
+    title: resolvedTitle,
+    company: resolvedCompany,
+    recruiterName: emailDraft.recruiterName,
+    recipientEmail: emailDraft.to,
+    recipientPhone: emailDraft.phone,
+    companyWebsite: emailDraft.companyWebsite,
+    matchScore: analysis.score,
+    atsScore: atsReview.atsScore,
+    emailSubject: emailDraft.subject,
+    emailBody: emailDraft.body,
+    whatsappMessage: emailDraft.whatsappMessage,
+    smsMessage: emailDraft.smsMessage,
+    followUpSubject: emailDraft.followUpSubject,
+    followUpBody: emailDraft.followUpBody,
+    status: autoSent ? 'sent' : duplicateRecruiter ? 'sent' : 'pending_review',
+    sentAt: autoSent ? utcNow() : null,
+    followUpAt,
+  });
 
   const run = createAgentRun(userId, {
     resumeId: record.id,
@@ -399,6 +462,8 @@ Return ONLY valid JSON with keys: "summary", "skills", "experience".`;
     atsReview,
     record,
     emailDraft,
+    outreachItem,
+    duplicatePrevented: duplicateRecruiter,
     autoSent,
     trace,
     smtpConfigured: smtpReady,

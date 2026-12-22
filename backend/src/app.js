@@ -13,7 +13,8 @@ const allowedOrigins = (
   .filter(Boolean);
 
 const originRegex = new RegExp(
-  process.env.ALIGNCV_ALLOWED_ORIGIN_REGEX || '^(chrome-extension|moz-extension)://.*',
+  process.env.ALIGNCV_ALLOWED_ORIGIN_REGEX ||
+    '^(chrome-extension|moz-extension)://.*|^https?://(localhost|127\\.0\\.0\\.1)(:\\d+)?$',
 );
 
 export function createApp() {

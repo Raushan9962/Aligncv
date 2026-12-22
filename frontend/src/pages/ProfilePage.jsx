@@ -15,6 +15,7 @@ import {
   Phone,
   Plus,
   ShieldCheck,
+  Trash2,
   UploadCloud,
   UserRound,
 } from 'lucide-react';
@@ -193,7 +194,25 @@ export default function ProfilePage({
                 <div key={`exp-${index}`} className="rounded-2xl border border-slate-200/80 bg-slate-50/60 p-4">
                   <div className="mb-3 flex items-center justify-between gap-3">
                     <p className="text-[11px] font-bold text-slate-700">Role {index + 1}</p>
-                    <span className="text-[9px] text-slate-400">Experience</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[9px] text-slate-400">Experience</span>
+                      {(profile.experience || []).length > 1 && (
+                        <button
+                          type="button"
+                          aria-label={`Remove role ${index + 1}`}
+                          title="Remove role"
+                          onClick={() =>
+                            updateProfile(
+                              'experience',
+                              (profile.experience || []).filter((_, i) => i !== index),
+                            )
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[9px] font-semibold text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                        >
+                          <Trash2 size={12} /> Remove
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <Field label="Job title" value={item.role} onChange={(e) => updateProfile(`experience.${index}.role`, e.target.value)} placeholder="Job title" />
@@ -226,10 +245,30 @@ export default function ProfilePage({
             <SectionHeading icon={GraduationCap} eyebrow="Education" title="Education" description="Include degrees, institutions, and dates that are relevant to your applications." />
             <div className="space-y-3">
               {(profile.education || []).map((item, index) => (
-                <div key={`edu-${index}`} className="grid gap-3 rounded-2xl border border-slate-200/80 bg-slate-50/60 p-4 sm:grid-cols-3">
+                <div key={`edu-${index}`} className="relative grid gap-3 rounded-2xl border border-slate-200/80 bg-slate-50/60 p-4 sm:grid-cols-3">
                   <Field label="Degree" value={item.degree} onChange={(e) => updateProfile(`education.${index}.degree`, e.target.value)} placeholder="Degree or qualification" />
                   <Field label="School" value={item.school} onChange={(e) => updateProfile(`education.${index}.school`, e.target.value)} placeholder="Institution" />
-                  <Field label="Dates" value={item.dates} onChange={(e) => updateProfile(`education.${index}.dates`, e.target.value)} placeholder="2018 — 2022" />
+                  <div className="flex items-end gap-2">
+                    <div className="flex-1">
+                      <Field label="Dates" value={item.dates} onChange={(e) => updateProfile(`education.${index}.dates`, e.target.value)} placeholder="2018 — 2022" />
+                    </div>
+                    {(profile.education || []).length > 1 && (
+                      <button
+                        type="button"
+                        aria-label={`Remove education ${index + 1}`}
+                        title="Remove education"
+                        onClick={() =>
+                          updateProfile(
+                            'education',
+                            (profile.education || []).filter((_, i) => i !== index),
+                          )
+                        }
+                        className="mb-1 grid h-8 w-8 shrink-0 place-items-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
               <button
@@ -263,12 +302,33 @@ export default function ProfilePage({
             <SectionHeading icon={FileCheck2} eyebrow="Additional proof points" title="Projects & certifications" description="Add selected projects or certifications you want available for tailored versions." />
             <div className="space-y-3">
               {(profile.projects || []).map((item, index) => (
-                <div key={`project-${index}`} className="grid gap-3 rounded-2xl border border-slate-200/80 bg-slate-50/60 p-4 sm:grid-cols-3">
-                  <div className="sm:col-span-1">
-                    <Field label="Project name" value={item.name} onChange={(e) => updateProfile(`projects.${index}.name`, e.target.value)} placeholder="Project name" />
+                <div key={`project-${index}`} className="rounded-2xl border border-slate-200/80 bg-slate-50/60 p-4">
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-[10px] font-bold text-slate-600">Project {index + 1}</span>
+                    {(profile.projects || []).length > 1 && (
+                      <button
+                        type="button"
+                        aria-label={`Remove project ${index + 1}`}
+                        title="Remove project"
+                        onClick={() =>
+                          updateProfile(
+                            'projects',
+                            (profile.projects || []).filter((_, i) => i !== index),
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[9px] font-semibold text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                      >
+                        <Trash2 size={12} /> Remove
+                      </button>
+                    )}
                   </div>
-                  <div className="sm:col-span-2">
-                    <TextareaField label="What you did" value={item.description} onChange={(e) => updateProfile(`projects.${index}.description`, e.target.value)} rows={2} placeholder="Outcome, tools, or contribution" />
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <div className="sm:col-span-1">
+                      <Field label="Project name" value={item.name} onChange={(e) => updateProfile(`projects.${index}.name`, e.target.value)} placeholder="Project name" />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <TextareaField label="What you did" value={item.description} onChange={(e) => updateProfile(`projects.${index}.description`, e.target.value)} rows={2} placeholder="Outcome, tools, or contribution" />
+                    </div>
                   </div>
                 </div>
               ))}

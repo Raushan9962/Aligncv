@@ -84,9 +84,34 @@
       }
     }
 
+    const phones = [];
+    const seenPhones = new Set();
+    const addPhone = (raw) => {
+      const cleaned = String(raw || '').replace(/[^\d+\s()-]/g, '').trim();
+      const digits = cleaned.replace(/\D/g, '');
+      if (digits.length < 10 || digits.length > 13) return;
+      if (/^(?:19|20)\d{2}/.test(digits) && digits.length === 10) return;
+      if (/^0{5,}|^1{6,}|^9{8,}/.test(digits)) return;
+      const tail10 = digits.slice(-10);
+      if (!seenPhones.has(tail10)) {
+        seenPhones.add(tail10);
+        phones.push(cleaned.slice(0, 20));
+      }
+    };
+
+    document.querySelectorAll('a[href^="tel:"]').forEach((link) => {
+      addPhone((link.getAttribute('href') || '').replace(/^tel:/i, '').split('?')[0]);
+    });
+
+    const phoneRegex = /(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3,5}\)?[\s.-]?)?\d{3,5}[\s.-]?\d{4,6}/g;
+    (String(jdText || '').match(phoneRegex) || []).forEach(addPhone);
+    (bodySample.match(phoneRegex) || []).forEach(addPhone);
+
     return {
       companyEmails: found.slice(0, 5),
       recipientEmail: found[0] || '',
+      companyPhones: phones.slice(0, 5),
+      recipientPhone: phones[0] || '',
       companyWebsite,
     };
   };
@@ -240,10 +265,50 @@
       jdText: clean(data.jdText).slice(0, 25000),
       recipientEmail: contacts.recipientEmail,
       companyEmails: contacts.companyEmails,
+      recipientPhone: contacts.recipientPhone,
+      companyPhones: contacts.companyPhones,
       companyWebsite: contacts.companyWebsite,
       recruiterName: clean(recruiterFromJd).slice(0, 120),
       companyInfo: clean(data.companyInfo).slice(0, 600),
       isJobDetected: Boolean(clean(data.jdText).length >= 60),
     };
+  };
+
+  window.__aligncvBadgeSearchCards = (profileSkills = []) => {
+    const normalizedSkills = (Array.isArray(profileSkills) ? profileSkills : [])
+      .map((s) => String(s || '').trim())
+      .filter((s) => s.length >= 2)
+      .slice(0, 25);
+    if (!normalizedSkills.length) return 0;
+
+    const cardSelectors = [
+      'li.jobs-search-results__list-item',
+      '.job-card-container',
+      'article.jobTuple',
+      '.srp-jobtuple-wrapper',
+      '[class*="cust-job-tuple"]',
+      '.job_seen_beacon',
+    ];
+    let badged = 0;
+    const cards = document.querySelectorAll(cardSelectors.join(', '));
+    cards.forEach((card) => {
+      if (card.querySelector('.aligncv-match-badge')) return;
+      const text = clean(card.innerText || '').toLowerCase();
+      if (text.length < 25) return;
+      const hits = normalizedSkills.filter((skill) => {
+        const lower = skill.toLowerCase();
+        if (lower.length <= 2) return new RegExp(`(^|[^a-z0-9])${lower.replace(/[+#.]/g, '\\$&')}([^a-z0-9]|$)`, 'i').test(text);
+        return text.includes(lower);
+      });
+      if (!hits.length) return;
+      const badge = document.createElement('div');
+      badge.className = 'aligncv-match-badge';
+      badge.textContent = `AlignCV · ${hits.slice(0, 3).join(', ')} match`;
+      badge.style.cssText =
+        'display:inline-flex;align-items:center;gap:4px;margin:4px 0 6px;padding:3px 9px;border-radius:999px;background:#ECFDF5;color:#065F46;border:1px solid #A7F3D0;font-size:11px;font-weight:700;line-height:1.3;';
+      card.insertBefore(badge, card.firstChild);
+      badged += 1;
+    });
+    return badged;
   };
 })();

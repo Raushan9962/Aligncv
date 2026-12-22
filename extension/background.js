@@ -180,8 +180,10 @@ async function handleMessage(message) {
           jobUrl: message.jobUrl || '',
           platform: message.platform || '',
           recipientEmail: message.recipientEmail || '',
+          recipientPhone: message.recipientPhone || '',
           recruiterName: message.recruiterName || '',
           companyInfo: message.companyInfo || '',
+          companyWebsite: message.companyWebsite || '',
           savedId: message.savedId || '',
           forceCreate: message.requireMatch === false,
           autoSend: message.autoSend !== undefined ? Boolean(message.autoSend) : undefined,
@@ -190,6 +192,13 @@ async function handleMessage(message) {
       return {
         ...res,
         profileIsDemo: Boolean(profileState.profileIsDemo),
+      };
+    }
+
+    case 'ALIGNCV_GET_PROFILE_SKILLS': {
+      const profileState = await apiFetch('/profile');
+      return {
+        skills: Array.isArray(profileState?.profile?.skills) ? profileState.profile.skills : [],
       };
     }
 
@@ -209,8 +218,10 @@ async function handleMessage(message) {
           company: message.company || '',
           jdText: message.jdText || '',
           recipientEmail: message.recipientEmail || '',
+          recipientPhone: message.recipientPhone || '',
           recruiterName: message.recruiterName || '',
           companyInfo: message.companyInfo || '',
+          companyWebsite: message.companyWebsite || '',
           jobUrl: message.jobUrl || '',
         }),
       });
@@ -254,9 +265,12 @@ async function handleMessage(message) {
 
     case 'ALIGNCV_OPEN_WEBAPP': {
       const { webAppBase } = await getSettings();
-      const targetUrl = message.resumeId
-        ? `${webAppBase}/?resumeId=${encodeURIComponent(message.resumeId)}`
-        : webAppBase;
+      let targetUrl = webAppBase;
+      if (message.resumeId) {
+        targetUrl = `${webAppBase}/?resumeId=${encodeURIComponent(message.resumeId)}`;
+      } else if (message.page) {
+        targetUrl = `${webAppBase}/?page=${encodeURIComponent(message.page)}`;
+      }
       await chrome.tabs.create({ url: targetUrl });
       return { opened: targetUrl };
     }

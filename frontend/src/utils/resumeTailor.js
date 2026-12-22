@@ -138,32 +138,121 @@ export function extractJdContactEmail(jdText = '') {
   );
 }
 
-export function buildLocalEmailDraft({ profile = {}, tailored = {}, analysis = null, title = '', company = '', jdText = '', recipientEmail = '', jobUrl = '' }) {
+export function extractJdPhone(jdText = '') {
+  const matches = String(jdText || '').match(/(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3,5}\)?[\s.-]?)?\d{3,5}[\s.-]?\d{4,6}/g) || [];
+  for (const raw of matches) {
+    const digits = raw.replace(/\D/g, '');
+    if (digits.length >= 10 && digits.length <= 13 && !/^20\d{2}/.test(digits)) {
+      return raw.trim();
+    }
+  }
+  return '';
+}
+
+export function normalizePhoneDigits(phone = '') {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.length === 10) return `91${digits}`;
+  return digits;
+}
+
+export function buildLocalEmailDraft({
+  profile = {},
+  tailored = {},
+  analysis = null,
+  title = '',
+  company = '',
+  jdText = '',
+  recipientEmail = '',
+  recipientPhone = '',
+  recruiterName = '',
+  jobUrl = '',
+}) {
   const personal = profile.personal || {};
   const to = cleanText(recipientEmail) || extractJdContactEmail(jdText);
+  const phone = cleanText(recipientPhone) || extractJdPhone(jdText);
   const role = cleanText(title) || cleanText(personal.role) || 'this role';
   const companyName = cleanText(company);
   const matchedLabels = (analysis?.matched || []).map((item) => item.label || item).filter(Boolean);
   const skills = matchedLabels.length ? matchedLabels.slice(0, 6) : (tailored?.skills || profile.skills || []).slice(0, 6);
   const topRole = (tailored?.experience || profile.experience || []).find((exp) => exp.role || exp.company);
   const topBullets = (topRole?.bullets || []).filter((b) => cleanText(b)).slice(0, 2);
+  const topProject = (tailored?.projects || profile.projects || []).find((p) => cleanText(p?.name));
+  const greeting = cleanText(recruiterName)
+    ? `Dear ${cleanText(recruiterName)},`
+    : companyName
+      ? `Dear ${companyName} Hiring Team,`
+      : 'Dear Hiring Team,';
 
-  const subject = `Application for ${role}${companyName ? ` — ${companyName}` : ''}${personal.name ? ` | ${personal.name}` : ''}`;
+  const subject = `Interview Request: ${role}${companyName ? ` — ${companyName}` : ''}${personal.name ? ` | ${personal.name}` : ''}`;
   const lines = [
-    companyName ? `Dear ${companyName} Hiring Team,` : 'Dear Hiring Team,',
+    greeting,
     '',
-    `I am writing to apply for the ${role}${companyName ? ` position at ${companyName}` : ' position'}${jobUrl ? ` (${jobUrl})` : ''}.`,
+    `I am reaching out regarding the ${role}${companyName ? ` opening at ${companyName}` : ' opening'}${jobUrl ? ` (${jobUrl})` : ''}, and would welcome the opportunity to interview for the role.`,
     '',
-    'Key highlights from my resume matching your requirements:',
+    'Key highlights from my profile matching your job description:',
     ...(skills.length ? [`• Core matching skills: ${skills.join(', ')}`] : []),
+    ...(topRole?.role ? [`• Recent experience: ${topRole.role}${topRole.company ? ` at ${topRole.company}` : ''}`] : []),
     ...topBullets.map((b) => `• ${b}`),
+    ...(topProject?.name ? [`• Relevant project: ${topProject.name}${topProject.description ? ` — ${topProject.description.slice(0, 120)}` : ''}`] : []),
     '',
-    'I have attached my tailored A4 resume for your review and would welcome the chance to discuss how I can contribute.',
+    'I have attached my updated ATS-friendly A4 resume for your review. Please let me know a convenient time for a brief call or interview.',
     '',
     'Best regards,',
     personal.name || 'Candidate',
     ...[personal.role, [personal.phone, personal.email].filter(Boolean).join(' | '), personal.linkedin].filter(Boolean),
   ];
 
-  return { to, subject, body: lines.join('\n') };
+  const candidateName = personal.name || 'Candidate';
+  const hiTarget = cleanText(recruiterName)
+    ? `Hi ${cleanText(recruiterName)},`
+    : companyName
+      ? `Hi ${companyName} Hiring Team,`
+      : 'Hi,';
+  const waSkills = skills.slice(0, 4).join(', ');
+  const whatsappMessage = [
+    `${hiTarget} I'm ${candidateName}${personal.role ? ` (${personal.role})` : ''}.`,
+    `I saw the ${role}${companyName ? ` opening at ${companyName}` : ' opening'} and would love to be considered for an interview.`,
+    waSkills ? `Matching skills: ${waSkills}.` : '',
+    topProject?.name ? `Project highlight: ${topProject.name}.` : '',
+    `I've shared my tailored resume${to ? ` to ${to}` : ''} — happy to connect for a quick call!`,
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const smsMessage = `${hiTarget} I'm ${candidateName} applying for ${role}${companyName ? ` at ${companyName}` : ''}. Core skills: ${waSkills || 'Full Stack Development'}. Would love to schedule a quick interview call. Ph: ${personal.phone || personal.email || ''}`.slice(0, 300);
+
+  const followUpSubject = `Following up: ${role}${companyName ? ` — ${companyName}` : ''}${personal.name ? ` | ${personal.name}` : ''}`;
+  const followUpBody = [
+    greeting,
+    '',
+    `I wanted to kindly follow up on my interview request for the ${role}${companyName ? ` role at ${companyName}` : ' role'}.`,
+    skills.length ? `With hands-on experience in ${skills.slice(0, 4).join(', ')}, I am confident I can add immediate value to your engineering team.` : '',
+    '',
+    'Please let me know if you need any additional details or would like to schedule an introductory call.',
+    '',
+    'Best regards,',
+    candidateName,
+    ...[personal.phone, personal.email].filter(Boolean),
+  ]
+    .filter((line) => line !== undefined)
+    .join('\n');
+
+  const digits = normalizePhoneDigits(phone);
+  return {
+    to,
+    phone,
+    subject,
+    body: lines.join('\n'),
+    whatsappMessage,
+    whatsappUrl: digits
+      ? `https://wa.me/${digits}?text=${encodeURIComponent(whatsappMessage)}`
+      : `https://wa.me/?text=${encodeURIComponent(whatsappMessage)}`,
+    smsMessage,
+    smsUrl: digits
+      ? `sms:${digits}?body=${encodeURIComponent(smsMessage)}`
+      : `sms:?body=${encodeURIComponent(smsMessage)}`,
+    followUpSubject,
+    followUpBody,
+  };
 }

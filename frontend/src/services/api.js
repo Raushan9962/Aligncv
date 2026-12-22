@@ -106,6 +106,35 @@ export const api = {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   }),
+  listOutreach: () => request('/outreach'),
+  createOutreach: (payload) => request('/outreach', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }),
+  updateOutreach: (id, payload) => request(`/outreach/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }),
+  deleteOutreach: (id) => request(`/outreach/${id}`, {
+    method: 'DELETE',
+  }),
+  sendOutreach: (id, payload) => request(`/outreach/${id}/send`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload || {}),
+  }),
+  sendAllOutreach: (payload) => request('/outreach/send-all', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload || {}),
+  }),
+  sendOutreachFollowUp: (id, payload) => request(`/outreach/${id}/followup`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload || {}),
+  }),
 };
 
 export function downloadBlob(blob, filename) {

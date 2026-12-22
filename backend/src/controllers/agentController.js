@@ -61,11 +61,14 @@ export async function runAgent(req, res, next) {
       jobUrl: String(req.body?.jobUrl || '').slice(0, 1000),
       platform: String(req.body?.platform || '').slice(0, 80),
       recipientEmail: String(req.body?.recipientEmail || '').slice(0, 200),
+      recipientPhone: String(req.body?.recipientPhone || '').slice(0, 60),
+      companyWebsite: String(req.body?.companyWebsite || '').slice(0, 500),
       recruiterName: String(req.body?.recruiterName || '').slice(0, 150),
       companyInfo: String(req.body?.companyInfo || '').slice(0, 1000),
       savedId: String(req.body?.savedId || '').slice(0, 100),
       forceCreate: Boolean(req.body?.forceCreate),
       autoSendOverride: req.body?.autoSend !== undefined ? Boolean(req.body.autoSend) : null,
+      skipEnrichment: Boolean(req.body?.skipEnrichment),
     });
 
     res.json(result);

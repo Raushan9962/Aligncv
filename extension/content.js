@@ -54,15 +54,20 @@
       jdText: '',
       recipientEmail: '',
       companyEmails: [],
+      recipientPhone: '',
+      companyPhones: [],
       companyWebsite: '',
       recruiterName: '',
       companyInfo: '',
       isJobDetected: false,
     },
+    profileSkills: [],
     analysis: null,
     tailored: null,
     savedRecord: null,
     emailDraft: null,
+    outreachItem: null,
+    duplicatePrevented: false,
     agentTrace: [],
     atsReview: null,
     providerUsed: '',
@@ -124,6 +129,10 @@
       state.user = res.user || null;
       state.profileReady = Boolean(res.profileState?.initialized && isProfileComplete(res.profileState?.profile));
       state.profileIsDemo = Boolean(res.profileState?.profileIsDemo);
+      state.profileSkills = Array.isArray(res.profileState?.profile?.skills) ? res.profileState.profile.skills : [];
+      if (state.authenticated && state.profileSkills.length && window.__aligncvBadgeSearchCards) {
+        window.__aligncvBadgeSearchCards(state.profileSkills);
+      }
     } catch {
       state.backendOk = false;
       state.authenticated = false;
@@ -155,8 +164,10 @@
         jobUrl: state.job.url,
         platform: state.job.platform,
         recipientEmail: state.job.recipientEmail,
+        recipientPhone: state.job.recipientPhone,
         recruiterName: state.job.recruiterName,
         companyInfo: state.job.companyInfo,
+        companyWebsite: state.job.companyWebsite,
         savedId: state.savedRecord?.id,
         requireMatch: true,
       });
@@ -165,6 +176,8 @@
       state.providerUsed = res.providerUsed || '';
       state.atsReview = res.atsReview || null;
       state.autoSent = Boolean(res.autoSent);
+      state.duplicatePrevented = Boolean(res.duplicatePrevented);
+      state.outreachItem = res.outreachItem || null;
       if (res.skippedNoMatch) {
         state.tailored = null;
         state.savedRecord = null;
@@ -177,9 +190,11 @@
         state.emailDraft = res.emailDraft || null;
         state.smtpConfigured = Boolean(res.smtpConfigured);
         const matchedCount = (res.analysis?.matched || []).length;
-        state.statusText = res.autoSent
-          ? `Auto-Pilot sent A4 resume & email to ${res.emailDraft?.to} (${res.providerUsed})!`
-          : `AI Agent (${res.providerUsed}) built A4 resume & email (${matchedCount} skills, ATS ${res.atsReview?.atsScore ?? 0}/100).`;
+        state.statusText = res.duplicatePrevented
+          ? `Already contacted ${res.emailDraft?.to} earlier — duplicate email skipped!`
+          : res.autoSent
+            ? `Auto-Pilot sent A4 resume & email to ${res.emailDraft?.to} (${res.providerUsed})!`
+            : `AI Agent (${res.providerUsed}) queued outreach + ATS ${res.atsReview?.atsScore ?? 0}/100 (${matchedCount} skills)!`;
         state.statusType = 'ok';
       }
     } catch (error) {
@@ -450,28 +465,53 @@
                 </button>
               </div>
               ${state.job.companyInfo ? `<div class="muted">${escapeHtml(state.job.companyInfo.slice(0, 180))}${state.job.companyInfo.length > 180 ? '…' : ''}</div>` : ''}
-              <div>
-                <label class="label">Company / HR Email ${state.job.companyEmails?.length ? '(Detected)' : '(Optional)'}</label>
-                <input class="input" id="email-to-input" type="email" value="${escapeHtml(state.emailDraft?.to ?? state.job.recipientEmail ?? '')}" placeholder="hr@company.com (if not listed, enter manually)" />
-                ${state.job.companyEmails?.length > 1 ? `<div class="chips" style="margin-top:5px;">${state.job.companyEmails.map((em) => `<button type="button" class="chip hit pick-email-chip" data-email="${escapeHtml(em)}" style="border:none;cursor:pointer;">${escapeHtml(em)}</button>`).join('')}</div>` : ''}
+              ${state.duplicatePrevented ? `<div class="status info">Duplicate protection: you already sent an email to ${escapeHtml(state.emailDraft?.to || state.job.recipientEmail)} previously.</div>` : ''}
+              <div class="row">
+                <div>
+                  <label class="label">Company / HR Email ${state.job.companyEmails?.length ? '(Detected)' : '(Optional)'}</label>
+                  <input class="input" id="email-to-input" type="email" value="${escapeHtml(state.emailDraft?.to ?? state.job.recipientEmail ?? '')}" placeholder="hr@company.com" />
+                </div>
+                <div>
+                  <label class="label">Phone / WhatsApp ${state.job.companyPhones?.length ? '(Detected)' : '(Optional)'}</label>
+                  <input class="input" id="phone-to-input" value="${escapeHtml(state.emailDraft?.phone ?? state.job.recipientPhone ?? '')}" placeholder="+91 98765 43210" />
+                </div>
               </div>
+              ${state.job.companyEmails?.length > 1 ? `<div class="chips" style="margin-top:4px;">${state.job.companyEmails.map((em) => `<button type="button" class="chip hit pick-email-chip" data-email="${escapeHtml(em)}" style="border:none;cursor:pointer;">${escapeHtml(em)}</button>`).join('')}</div>` : ''}
               ${state.emailDraft ? `
                 <div>
                   <label class="label">Email Subject</label>
                   <input class="input" id="email-subject-input" value="${escapeHtml(state.emailDraft.subject)}" />
                 </div>
                 <div>
-                  <label class="label">Tailored Email Body</label>
-                  <textarea class="textarea" id="email-body-input" style="min-height:110px;">${escapeHtml(state.emailDraft.body)}</textarea>
+                  <label class="label">Tailored Interview Email</label>
+                  <textarea class="textarea" id="email-body-input" style="min-height:95px;">${escapeHtml(state.emailDraft.body)}</textarea>
                 </div>
+                ${state.emailDraft.whatsappMessage ? `
+                  <div>
+                    <label class="label">WhatsApp Message</label>
+                    <textarea class="textarea" id="wa-body-input" style="min-height:58px;">${escapeHtml(state.emailDraft.whatsappMessage)}</textarea>
+                  </div>
+                ` : ''}
+                ${state.emailDraft.smsMessage ? `
+                  <div>
+                    <label class="label">SMS Message</label>
+                    <textarea class="textarea" id="sms-body-input" style="min-height:46px;">${escapeHtml(state.emailDraft.smsMessage)}</textarea>
+                  </div>
+                ` : ''}
                 <div class="actions">
-                  <button class="btn btn-primary" id="open-gmail-btn">Send via Gmail</button>
-                  <button class="btn btn-secondary" id="open-mailto-btn">Mail App</button>
+                  <button class="btn btn-primary" id="open-gmail-btn">Gmail</button>
+                  <button class="btn btn-secondary" id="open-wa-btn">WhatsApp</button>
+                  <button class="btn btn-secondary" id="open-sms-btn">SMS</button>
                   <button class="btn btn-secondary" id="copy-email-btn">Copy</button>
                 </div>
-                <button class="btn btn-secondary" id="send-smtp-btn" ${state.loading ? 'disabled' : ''}>
-                  Send Directly with .docx Attachment
-                </button>
+                <div class="actions">
+                  <button class="btn btn-secondary" id="send-smtp-btn" ${state.loading ? 'disabled' : ''}>
+                    Send w/ .docx
+                  </button>
+                  <button class="btn btn-primary" id="open-outreach-hub-btn">
+                    Outreach Hub (Send All)
+                  </button>
+                </div>
                 ${state.showSmtpForm ? `
                   <div class="card" style="background:#F5F5F1;padding:9px;">
                     <div class="muted">Optional Gmail / SMTP App Password (sent only to your local backend, not stored):</div>
@@ -480,7 +520,7 @@
                     <button class="btn btn-primary" id="confirm-smtp-send-btn" ${state.loading ? 'disabled' : ''}>Confirm & Send Now</button>
                   </div>
                 ` : ''}
-              ` : `<div class="muted">Click <strong>Create Email</strong> (or tailor your resume) to draft a personalized application email matching your resume and this company.</div>`}
+              ` : `<div class="muted">Click <strong>Create Email</strong> or <strong>Run AI Agent</strong> to generate personalized interview Email, WhatsApp, and SMS drafts.</div>`}
             </div>
           ` : ''}
         </div>
@@ -618,8 +658,10 @@
           jobUrl: state.job.url,
           platform: state.job.platform,
           recipientEmail: state.job.recipientEmail,
+          recipientPhone: state.job.recipientPhone,
           recruiterName: state.job.recruiterName,
           companyInfo: state.job.companyInfo,
+          companyWebsite: state.job.companyWebsite,
           savedId: state.savedRecord?.id,
           requireMatch: false,
         });
@@ -627,15 +669,19 @@
         state.tailored = res.tailored;
         state.savedRecord = res.record;
         state.emailDraft = res.emailDraft || null;
+        state.outreachItem = res.outreachItem || null;
+        state.duplicatePrevented = Boolean(res.duplicatePrevented);
         state.agentTrace = res.trace || [];
         state.atsReview = res.atsReview || null;
         state.providerUsed = res.providerUsed || '';
         state.autoSent = Boolean(res.autoSent);
         state.smtpConfigured = Boolean(res.smtpConfigured);
         state.lastAutoKey = jobKeyOf(state.job);
-        state.statusText = res.autoSent
-          ? `AI Agent built A4 resume & auto-sent email to ${res.emailDraft?.to}!`
-          : `AI Agent (${res.providerUsed}) completed — A4 resume & email ready!`;
+        state.statusText = res.duplicatePrevented
+          ? `Already contacted ${res.emailDraft?.to} earlier — duplicate email skipped!`
+          : res.autoSent
+            ? `AI Agent built A4 resume & auto-sent email to ${res.emailDraft?.to}!`
+            : `AI Agent (${res.providerUsed}) completed — Email, WhatsApp, SMS & A4 resume ready!`;
         state.statusType = 'ok';
       } catch (error) {
         state.statusText = error.message;
@@ -687,11 +733,21 @@
       state.job.recipientEmail = e.target.value;
       if (state.emailDraft) state.emailDraft.to = e.target.value;
     });
+    shadow.getElementById('phone-to-input')?.addEventListener('input', (e) => {
+      state.job.recipientPhone = e.target.value;
+      if (state.emailDraft) state.emailDraft.phone = e.target.value;
+    });
     shadow.getElementById('email-subject-input')?.addEventListener('input', (e) => {
       if (state.emailDraft) state.emailDraft.subject = e.target.value;
     });
     shadow.getElementById('email-body-input')?.addEventListener('input', (e) => {
       if (state.emailDraft) state.emailDraft.body = e.target.value;
+    });
+    shadow.getElementById('wa-body-input')?.addEventListener('input', (e) => {
+      if (state.emailDraft) state.emailDraft.whatsappMessage = e.target.value;
+    });
+    shadow.getElementById('sms-body-input')?.addEventListener('input', (e) => {
+      if (state.emailDraft) state.emailDraft.smsMessage = e.target.value;
     });
     shadow.getElementById('smtp-user-input')?.addEventListener('input', (e) => { state.smtpUser = e.target.value; });
     shadow.getElementById('smtp-pass-input')?.addEventListener('input', (e) => { state.smtpPass = e.target.value; });
@@ -718,8 +774,10 @@
           company: state.job.company,
           jdText: state.job.jdText,
           recipientEmail: state.job.recipientEmail,
+          recipientPhone: state.job.recipientPhone,
           recruiterName: state.job.recruiterName,
           companyInfo: state.job.companyInfo,
+          companyWebsite: state.job.companyWebsite,
           jobUrl: state.job.url,
         });
         state.emailDraft = res.emailDraft;
@@ -746,6 +804,29 @@
       state.statusText = 'Opened Gmail compose! Attach your downloaded .docx resume and click Send.';
       state.statusType = 'ok';
       render();
+    });
+
+    shadow.getElementById('open-wa-btn')?.addEventListener('click', () => {
+      const digits = (state.emailDraft?.phone || state.job.recipientPhone || '').replace(/\D/g, '');
+      const normalized = digits.length === 10 ? `91${digits}` : digits;
+      const text = state.emailDraft?.whatsappMessage || '';
+      const waUrl = normalized
+        ? `https://wa.me/${normalized}?text=${encodeURIComponent(text)}`
+        : `https://wa.me/?text=${encodeURIComponent(text)}`;
+      window.open(waUrl, '_blank', 'noopener,noreferrer');
+    });
+
+    shadow.getElementById('open-sms-btn')?.addEventListener('click', () => {
+      const digits = (state.emailDraft?.phone || state.job.recipientPhone || '').replace(/\D/g, '');
+      const normalized = digits.length === 10 ? `91${digits}` : digits;
+      const text = state.emailDraft?.smsMessage || '';
+      window.location.href = normalized
+        ? `sms:${normalized}?body=${encodeURIComponent(text)}`
+        : `sms:?body=${encodeURIComponent(text)}`;
+    });
+
+    shadow.getElementById('open-outreach-hub-btn')?.addEventListener('click', () => {
+      sendBg({ type: 'ALIGNCV_OPEN_WEBAPP', page: 'outreach' });
     });
 
     shadow.getElementById('open-mailto-btn')?.addEventListener('click', () => {
@@ -825,6 +906,9 @@
     }
     if (!state.open) {
       refreshJobFromPage();
+      if (state.authenticated && state.profileSkills?.length && window.__aligncvBadgeSearchCards) {
+        window.__aligncvBadgeSearchCards(state.profileSkills);
+      }
       const newKey = jobKeyOf(state.job);
       if (state.job.isJobDetected !== prevDetected || newKey !== prevKey) {
         render();

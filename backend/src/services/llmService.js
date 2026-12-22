@@ -1,32 +1,46 @@
+const GROQ_FALLBACK_MODELS = [
+  'openai/gpt-oss-120b',
+  'openai/gpt-oss-20b',
+  'qwen/qwen3.8-27b',
+  'llama-3.3-70b-versatile',
+];
+
 function stripJsonFences(raw = '') {
-  const trimmed = String(raw || '').trim();
-  const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
-  return fenced ? fenced[1].trim() : trimmed;
+  const withoutThink = String(raw || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  const fenced = withoutThink.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  if (fenced) return fenced[1].trim();
+  const firstBrace = withoutThink.indexOf('{');
+  const lastBrace = withoutThink.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    return withoutThink.slice(firstBrace, lastBrace + 1);
+  }
+  return withoutThink;
 }
 
 export function resolveActiveProvider(settings = {}) {
   const pref = settings.provider || 'auto';
   const geminiKey = settings.geminiApiKey || process.env.GEMINI_API_KEY || '';
+  const groqKey = settings.groqApiKey || process.env.GROQ_API_KEY || '';
   const openaiKey = settings.openaiApiKey || process.env.OPENAI_API_KEY || '';
+
+  const geminiModel = settings.model || process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+  const groqModel = settings.model || process.env.GROQ_MODEL || 'openai/gpt-oss-120b';
+  const openaiModel = settings.model || process.env.OPENAI_MODEL || 'gpt-4o-mini';
 
   if (pref === 'local') return { provider: 'local', apiKey: '', model: '' };
   if (pref === 'gemini') {
-    return geminiKey
-      ? { provider: 'gemini', apiKey: geminiKey, model: settings.model || process.env.GEMINI_MODEL || 'gemini-2.5-flash' }
-      : { provider: 'local', apiKey: '', model: '' };
+    return geminiKey ? { provider: 'gemini', apiKey: geminiKey, model: geminiModel } : { provider: 'local', apiKey: '', model: '' };
+  }
+  if (pref === 'groq') {
+    return groqKey ? { provider: 'groq', apiKey: groqKey, model: groqModel } : { provider: 'local', apiKey: '', model: '' };
   }
   if (pref === 'openai') {
-    return openaiKey
-      ? { provider: 'openai', apiKey: openaiKey, model: settings.model || process.env.OPENAI_MODEL || 'gpt-4o-mini' }
-      : { provider: 'local', apiKey: '', model: '' };
+    return openaiKey ? { provider: 'openai', apiKey: openaiKey, model: openaiModel } : { provider: 'local', apiKey: '', model: '' };
   }
 
-  if (geminiKey) {
-    return { provider: 'gemini', apiKey: geminiKey, model: settings.model || process.env.GEMINI_MODEL || 'gemini-2.5-flash' };
-  }
-  if (openaiKey) {
-    return { provider: 'openai', apiKey: openaiKey, model: settings.model || process.env.OPENAI_MODEL || 'gpt-4o-mini' };
-  }
+  if (geminiKey) return { provider: 'gemini', apiKey: geminiKey, model: geminiModel };
+  if (groqKey) return { provider: 'groq', apiKey: groqKey, model: groqModel };
+  if (openaiKey) return { provider: 'openai', apiKey: openaiKey, model: openaiModel };
   return { provider: 'local', apiKey: '', model: '' };
 }
 
@@ -53,8 +67,8 @@ async function callGeminiJson({ apiKey, model, systemPrompt, userPrompt }) {
   return JSON.parse(stripJsonFences(text));
 }
 
-async function callOpenAiJson({ apiKey, model, systemPrompt, userPrompt }) {
-  const response = await fetch('https://api.openai.com/v1/chat/completions', {
+async function callOpenAiCompatibleJson({ endpoint, providerLabel, apiKey, model, systemPrompt, userPrompt }) {
+  const response = await fetch(endpoint, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -73,7 +87,7 @@ async function callOpenAiJson({ apiKey, model, systemPrompt, userPrompt }) {
   });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(body?.error?.message || `OpenAI API failed (${response.status})`);
+    throw new Error(body?.error?.message || `${providerLabel} API failed (${response.status})`);
   }
   const text = body?.choices?.[0]?.message?.content || '';
   return JSON.parse(stripJsonFences(text));
@@ -90,8 +104,36 @@ export async function generateStructuredJson({ settings, systemPrompt, userPromp
     });
     return { providerUsed: `gemini:${resolved.model}`, data };
   }
+  if (resolved.provider === 'groq') {
+    const candidates = [
+      resolved.model,
+      ...GROQ_FALLBACK_MODELS.filter((m) => m !== resolved.model),
+    ];
+    let lastError = null;
+    for (const candidateModel of candidates) {
+      try {
+        const data = await callOpenAiCompatibleJson({
+          endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+          providerLabel: 'Groq',
+          apiKey: resolved.apiKey,
+          model: candidateModel,
+          systemPrompt,
+          userPrompt,
+        });
+        return { providerUsed: `groq:${candidateModel}`, data };
+      } catch (error) {
+        lastError = error;
+        if (!/does not exist|do not have access|model.*not found/i.test(error?.message || '')) {
+          throw error;
+        }
+      }
+    }
+    throw lastError || new Error('No accessible Groq chat model found for this API key.');
+  }
   if (resolved.provider === 'openai') {
-    const data = await callOpenAiJson({
+    const data = await callOpenAiCompatibleJson({
+      endpoint: 'https://api.openai.com/v1/chat/completions',
+      providerLabel: 'OpenAI',
       apiKey: resolved.apiKey,
       model: resolved.model,
       systemPrompt,
