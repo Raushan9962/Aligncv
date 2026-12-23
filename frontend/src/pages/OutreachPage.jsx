@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -15,9 +15,12 @@ import {
   Save,
   Search,
   Send,
+  ShieldCheck,
   Smartphone,
   Sparkles,
   Trash2,
+  Upload,
+  XCircle,
 } from 'lucide-react';
 import Button from '../components/common/Button.jsx';
 import { Field, TextareaField } from '../components/common/Field.jsx';
@@ -28,10 +31,22 @@ import { normalizePhoneDigits } from '../utils/resumeTailor.js';
 
 const STATUS_META = {
   pending_review: { label: 'Ready to Review', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
+  approved: { label: 'Approved for Batch', cls: 'bg-indigo-50 text-indigo-700 border-indigo-200' },
   sent: { label: 'Sent · Awaiting Reply', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
   followed_up: { label: 'Followed Up', cls: 'bg-violet-50 text-violet-700 border-violet-200' },
   responded: { label: 'Responded', cls: 'bg-sky-50 text-sky-700 border-sky-200' },
+  interview_scheduled: { label: 'Interview Scheduled', cls: 'bg-teal-50 text-teal-800 border-teal-200' },
+  offer_received: { label: 'Offer Received', cls: 'bg-emerald-100 text-emerald-900 border-emerald-300' },
+  rejected: { label: 'Rejected', cls: 'bg-slate-100 text-slate-600 border-slate-200' },
+  uncertain: { label: 'Uncertain Delivery', cls: 'bg-orange-50 text-orange-800 border-orange-200' },
   failed: { label: 'Send Failed', cls: 'bg-rose-50 text-rose-700 border-rose-200' },
+};
+
+const CONTACT_META = {
+  job_specific: { label: 'Job-Specific Contact', cls: 'bg-emerald-50 text-emerald-700' },
+  general_company: { label: 'General Company Contact', cls: 'bg-sky-50 text-sky-700' },
+  manual: { label: 'Manual Entry', cls: 'bg-slate-100 text-slate-600' },
+  not_found: { label: 'No Direct Contact Found', cls: 'bg-amber-50 text-amber-700' },
 };
 
 function buildWhatsappUrl(phone, text) {
@@ -48,8 +63,20 @@ function buildSmsUrl(phone, text) {
     : `sms:?body=${encodeURIComponent(text || '')}`;
 }
 
-function OutreachItemCard({ item, busyId, onSave, onSend, onFollowUp, onDelete, onMarkStatus, onOpenResume }) {
-  const [expanded, setExpanded] = useState(item.status === 'pending_review' || item.status === 'failed');
+function OutreachItemCard({
+  item,
+  customResumes = [],
+  selected,
+  onToggleSelect,
+  busyId,
+  onSave,
+  onSend,
+  onFollowUp,
+  onDelete,
+  onMarkStatus,
+  onOpenResume,
+}) {
+  const [expanded, setExpanded] = useState(item.status === 'pending_review' || item.status === 'approved' || item.status === 'failed' || item.status === 'uncertain');
   const [tab, setTab] = useState('email');
   const [copiedKey, setCopiedKey] = useState('');
   const [form, setForm] = useState({
@@ -62,6 +89,12 @@ function OutreachItemCard({ item, busyId, onSave, onSend, onFollowUp, onDelete, 
     smsMessage: item.smsMessage || '',
     followUpSubject: item.followUpSubject || '',
     followUpBody: item.followUpBody || '',
+    attachmentFormat: item.attachmentFormat || 'docx',
+    customResumeId: item.customResumeId || '',
+    whatsappConsent: Boolean(item.whatsappConsent),
+    interviewAt: item.interviewAt || '',
+    interviewNotes: item.interviewNotes || '',
+    replySnippet: item.replySnippet || '',
   });
 
   useEffect(() => {
@@ -75,10 +108,17 @@ function OutreachItemCard({ item, busyId, onSave, onSend, onFollowUp, onDelete, 
       smsMessage: item.smsMessage || '',
       followUpSubject: item.followUpSubject || '',
       followUpBody: item.followUpBody || '',
+      attachmentFormat: item.attachmentFormat || 'docx',
+      customResumeId: item.customResumeId || '',
+      whatsappConsent: Boolean(item.whatsappConsent),
+      interviewAt: item.interviewAt || '',
+      interviewNotes: item.interviewNotes || '',
+      replySnippet: item.replySnippet || '',
     });
   }, [item]);
 
   const badge = STATUS_META[item.status] || STATUS_META.pending_review;
+  const contactBadge = CONTACT_META[item.contactType] || CONTACT_META.manual;
   const isBusy = busyId === item.id;
 
   const copyText = async (key, value) => {
@@ -96,7 +136,13 @@ function OutreachItemCard({ item, busyId, onSave, onSend, onFollowUp, onDelete, 
     form.whatsappMessage !== (item.whatsappMessage || '') ||
     form.smsMessage !== (item.smsMessage || '') ||
     form.followUpSubject !== (item.followUpSubject || '') ||
-    form.followUpBody !== (item.followUpBody || '');
+    form.followUpBody !== (item.followUpBody || '') ||
+    form.attachmentFormat !== (item.attachmentFormat || 'docx') ||
+    form.customResumeId !== (item.customResumeId || '') ||
+    form.whatsappConsent !== Boolean(item.whatsappConsent) ||
+    form.interviewAt !== (item.interviewAt || '') ||
+    form.interviewNotes !== (item.interviewNotes || '') ||
+    form.replySnippet !== (item.replySnippet || '');
 
   const openGmail = () => {
     const url = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(form.recipientEmail.trim())}&su=${encodeURIComponent(form.emailSubject)}&body=${encodeURIComponent(form.emailBody)}`;
@@ -106,88 +152,91 @@ function OutreachItemCard({ item, busyId, onSave, onSend, onFollowUp, onDelete, 
   return (
     <article className="soft-card overflow-hidden">
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${badge.cls}`}>
-              {badge.label}
-            </span>
-            {item.isFollowUpDue && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                <Clock size={11} /> Follow-up Due
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <input
+            type="checkbox"
+            className="mt-1.5 h-4 w-4 accent-violet-600"
+            checked={selected}
+            onChange={onToggleSelect}
+            aria-label={`Select ${item.title}`}
+          />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${badge.cls}`}>
+                {badge.label}
               </span>
+              <span className={`rounded-full px-2.5 py-0.5 text-[9px] font-semibold ${contactBadge.cls}`}>
+                {contactBadge.label} · {item.verificationStatus || 'unverified'}
+              </span>
+              {item.isFollowUpDue && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                  <Clock size={11} /> Follow-up Due
+                </span>
+              )}
+              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-medium text-slate-600">
+                {item.platform || 'Web'}
+              </span>
+              {typeof item.matchScore === 'number' && item.matchScore > 0 && (
+                <span className="rounded-full bg-violet-50 px-2.5 py-0.5 text-[10px] font-semibold text-violet-700">
+                  {item.matchScore}% Match
+                </span>
+              )}
+              {typeof item.atsScore === 'number' && item.atsScore > 0 && (
+                <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                  Est. ATS {item.atsScore}/100
+                </span>
+              )}
+            </div>
+
+            <h3 className="mt-2 truncate text-[15px] font-bold tracking-[-.02em] text-slate-900">
+              {item.title || 'Target Role'}{' '}
+              <span className="font-medium text-slate-500">{item.company ? `— ${item.company}` : ''}</span>
+            </h3>
+
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
+              <span className="inline-flex items-center gap-1">
+                <Mail size={12} className="text-slate-400" />
+                {form.recipientEmail ? (
+                  <strong className="font-semibold text-slate-700">{form.recipientEmail}</strong>
+                ) : (
+                  <span className="italic text-amber-600">No recruiter email found — apply via job link</span>
+                )}
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <Phone size={12} className="text-slate-400" />
+                {form.recipientPhone ? (
+                  <strong className="font-semibold text-slate-700">{form.recipientPhone}</strong>
+                ) : (
+                  <span className="text-slate-400">No phone</span>
+                )}
+              </span>
+              {form.recruiterName && <span>Recruiter: {form.recruiterName}</span>}
+              {item.jobUrl && (
+                <a href={item.jobUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-violet-600 hover:underline">
+                  Official job post <ExternalLink size={11} />
+                </a>
+              )}
+              {item.contactSourceUrl && (
+                <a href={item.contactSourceUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-slate-500 hover:underline">
+                  Contact source <ExternalLink size={11} />
+                </a>
+              )}
+            </div>
+
+            {(item.sentAt || item.contactDiscoveredAt || item.respondedAt) && (
+              <p className="mt-1 text-[10px] text-slate-400">
+                {item.contactDiscoveredAt ? `Contact checked ${formatDate(item.contactDiscoveredAt)}` : ''}
+                {item.sentAt ? ` · Sent ${formatDate(item.sentAt)} (SMTP accepted; inbox delivery depends on recipient server)` : ''}
+                {item.followUpAt && item.status === 'sent' ? ` · Follow-up reminder ${formatDate(item.followUpAt)}` : ''}
+                {item.respondedAt ? ` · Outcome ${formatDate(item.respondedAt)}` : ''}
+              </p>
             )}
-            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-medium text-slate-600">
-              {item.platform || 'Web'}
-            </span>
-            {typeof item.matchScore === 'number' && item.matchScore > 0 && (
-              <span className="rounded-full bg-violet-50 px-2.5 py-0.5 text-[10px] font-semibold text-violet-700">
-                {item.matchScore}% Match
-              </span>
-            )}
-            {typeof item.atsScore === 'number' && item.atsScore > 0 && (
-              <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-700">
-                ATS {item.atsScore}%
-              </span>
+            {item.lastError && (
+              <p className="mt-1.5 inline-flex items-center gap-1 rounded-lg bg-rose-50 px-2.5 py-1 text-[10px] font-medium text-rose-700">
+                <AlertCircle size={12} /> {item.lastError}
+              </p>
             )}
           </div>
-
-          <h3 className="mt-2 truncate text-[15px] font-bold tracking-[-.02em] text-slate-900">
-            {item.title || 'Target Role'}{' '}
-            <span className="font-medium text-slate-500">{item.company ? `— ${item.company}` : ''}</span>
-          </h3>
-
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
-            <span className="inline-flex items-center gap-1">
-              <Mail size={12} className="text-slate-400" />
-              {form.recipientEmail ? (
-                <strong className="font-semibold text-slate-700">{form.recipientEmail}</strong>
-              ) : (
-                <span className="italic text-amber-600">No recruiter email yet</span>
-              )}
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <Phone size={12} className="text-slate-400" />
-              {form.recipientPhone ? (
-                <strong className="font-semibold text-slate-700">{form.recipientPhone}</strong>
-              ) : (
-                <span className="text-slate-400">No phone</span>
-              )}
-            </span>
-            {form.recruiterName && <span>Recruiter: {form.recruiterName}</span>}
-            {item.jobUrl && (
-              <a
-                href={item.jobUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 font-medium text-violet-600 hover:underline"
-              >
-                Job post <ExternalLink size={11} />
-              </a>
-            )}
-            {item.companyWebsite && (
-              <a
-                href={item.companyWebsite}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-800 hover:underline"
-              >
-                Company site <ExternalLink size={11} />
-              </a>
-            )}
-          </div>
-
-          {(item.sentAt || item.respondedAt) && (
-            <p className="mt-1 text-[10px] text-slate-400">
-              {item.sentAt ? `Sent ${formatDate(item.sentAt)}` : ''}
-              {item.followUpAt && item.status === 'sent' ? ` · Follow-up scheduled ${formatDate(item.followUpAt)}` : ''}
-              {item.respondedAt ? ` · Responded ${formatDate(item.respondedAt)}` : ''}
-            </p>
-          )}
-          {item.lastError && (
-            <p className="mt-1.5 inline-flex items-center gap-1 rounded-lg bg-rose-50 px-2.5 py-1 text-[10px] font-medium text-rose-700">
-              <AlertCircle size={12} /> {item.lastError}
-            </p>
-          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -196,32 +245,29 @@ function OutreachItemCard({ item, busyId, onSave, onSend, onFollowUp, onDelete, 
               Resume
             </Button>
           )}
-          {item.status !== 'responded' ? (
-            <Button
-              variant="secondary"
-              size="sm"
-              icon={CheckCircle2}
-              onClick={() => onMarkStatus(item.id, 'responded')}
-              disabled={isBusy}
-            >
-              Mark Responded
-            </Button>
-          ) : (
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => onMarkStatus(item.id, 'sent')}
-              disabled={isBusy}
-            >
-              Reopen
-            </Button>
-          )}
+          <select
+            className="field-control w-36 py-1 text-[10px]"
+            value={item.status}
+            onChange={(e) => onMarkStatus(item.id, e.target.value)}
+            aria-label="Update application status"
+          >
+            <option value="pending_review">Ready to Review</option>
+            <option value="approved">Approved</option>
+            <option value="sent">Sent</option>
+            <option value="followed_up">Followed Up</option>
+            <option value="responded">Responded</option>
+            <option value="interview_scheduled">Interview Scheduled</option>
+            <option value="offer_received">Offer Received</option>
+            <option value="rejected">Rejected</option>
+            <option value="uncertain">Uncertain Delivery</option>
+            <option value="failed">Failed</option>
+          </select>
           <Button
             size="sm"
             icon={Send}
             onClick={() => onSend(item.id, form)}
             disabled={isBusy || !form.recipientEmail.trim()}
-            title={!form.recipientEmail.trim() ? 'Add recruiter email first' : 'Send interview request email with A4 .docx attached'}
+            title={!form.recipientEmail.trim() ? 'Add recruiter email first' : `Send interview request email with ${form.attachmentFormat.toUpperCase()} attached`}
           >
             {isBusy ? 'Sending…' : item.status === 'sent' ? 'Resend' : 'Send Email'}
           </Button>
@@ -246,12 +292,12 @@ function OutreachItemCard({ item, busyId, onSave, onSend, onFollowUp, onDelete, 
 
       {expanded && (
         <div className="space-y-4 bg-slate-50/40 p-5">
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-4">
             <Field
               label="Recruiter / HR Name"
               value={form.recruiterName}
               onChange={(e) => setForm((f) => ({ ...f, recruiterName: e.target.value }))}
-              placeholder="e.g. Priya Sharma"
+              placeholder="Hiring Team if unknown"
             />
             <Field
               label="Recruiter Email"
@@ -266,14 +312,42 @@ function OutreachItemCard({ item, busyId, onSave, onSend, onFollowUp, onDelete, 
               onChange={(e) => setForm((f) => ({ ...f, recipientPhone: e.target.value }))}
               placeholder="+91 98765 43210"
             />
+            <div className="space-y-2">
+              <label className="block">
+                <span className="field-label">Resume Attachment</span>
+                <select
+                  className="field-control"
+                  value={form.attachmentFormat}
+                  onChange={(e) => setForm((f) => ({ ...f, attachmentFormat: e.target.value }))}
+                >
+                  <option value="docx">AI Tailored (.docx)</option>
+                  <option value="pdf">AI Tailored (.pdf)</option>
+                  <option value="custom">My Uploaded Resume</option>
+                </select>
+              </label>
+              {form.attachmentFormat === 'custom' && customResumes.length > 0 && (
+                <select
+                  className="field-control py-1.5 text-[11px]"
+                  value={form.customResumeId}
+                  onChange={(e) => setForm((f) => ({ ...f, customResumeId: e.target.value }))}
+                >
+                  <option value="">Default uploaded resume</option>
+                  {customResumes.map((cr) => (
+                    <option key={cr.id} value={cr.id}>
+                      {cr.label} ({cr.format.toUpperCase()})
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
             <div className="flex flex-wrap gap-1.5">
               {[
-                { id: 'email', label: 'Interview Email (.docx attached)', icon: Mail },
+                { id: 'email', label: `Interview Email (.${form.attachmentFormat})`, icon: Mail },
                 { id: 'whatsapp', label: 'WhatsApp & SMS', icon: MessageSquare },
-                { id: 'followup', label: 'Follow-up Email', icon: Clock },
+                { id: 'followup', label: 'Follow-up & Outcome', icon: Clock },
               ].map((t) => {
                 const Icon = t.icon;
                 const active = tab === t.id;
@@ -310,11 +384,11 @@ function OutreachItemCard({ item, busyId, onSave, onSend, onFollowUp, onDelete, 
                 label="Personalized Interview Request Body"
                 value={form.emailBody}
                 onChange={(e) => setForm((f) => ({ ...f, emailBody: e.target.value }))}
-                rows={8}
+                rows={7}
               />
               <div className="flex flex-wrap gap-2">
                 <Button size="sm" icon={Send} onClick={() => onSend(item.id, form)} disabled={isBusy || !form.recipientEmail.trim()}>
-                  {isBusy ? 'Sending…' : 'Send w/ Tailored A4 Resume (.docx)'}
+                  {isBusy ? 'Sending…' : `Send w/ .${form.attachmentFormat} Resume`}
                 </Button>
                 <Button variant="secondary" size="sm" icon={ExternalLink} onClick={openGmail}>
                   Open in Gmail
@@ -340,6 +414,15 @@ function OutreachItemCard({ item, busyId, onSave, onSend, onFollowUp, onDelete, 
                   onChange={(e) => setForm((f) => ({ ...f, whatsappMessage: e.target.value }))}
                   rows={5}
                 />
+                <label className="flex items-center gap-2 text-[10px] text-slate-600">
+                  <input
+                    type="checkbox"
+                    className="accent-violet-600"
+                    checked={form.whatsappConsent}
+                    onChange={(e) => setForm((f) => ({ ...f, whatsappConsent: e.target.checked }))}
+                  />
+                  I confirm this public business number is appropriate to message
+                </label>
                 <div className="flex flex-wrap gap-2">
                   <a
                     href={buildWhatsappUrl(form.recipientPhone, form.whatsappMessage)}
@@ -347,14 +430,9 @@ function OutreachItemCard({ item, busyId, onSave, onSend, onFollowUp, onDelete, 
                     rel="noreferrer"
                     className="primary-button min-h-8 px-3 text-[11px]"
                   >
-                    <MessageSquare size={14} /> Open WhatsApp
+                    <MessageSquare size={14} /> Open WhatsApp Chat
                   </a>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    icon={copiedKey === 'wa' ? Check : Copy}
-                    onClick={() => copyText('wa', form.whatsappMessage)}
-                  >
+                  <Button variant="secondary" size="sm" icon={copiedKey === 'wa' ? Check : Copy} onClick={() => copyText('wa', form.whatsappMessage)}>
                     {copiedKey === 'wa' ? 'Copied' : 'Copy WhatsApp'}
                   </Button>
                 </div>
@@ -368,18 +446,10 @@ function OutreachItemCard({ item, busyId, onSave, onSend, onFollowUp, onDelete, 
                   rows={5}
                 />
                 <div className="flex flex-wrap gap-2">
-                  <a
-                    href={buildSmsUrl(form.recipientPhone, form.smsMessage)}
-                    className="secondary-button min-h-8 px-3 text-[11px]"
-                  >
+                  <a href={buildSmsUrl(form.recipientPhone, form.smsMessage)} className="secondary-button min-h-8 px-3 text-[11px]">
                     <Smartphone size={14} /> Open SMS App
                   </a>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    icon={copiedKey === 'sms' ? Check : Copy}
-                    onClick={() => copyText('sms', form.smsMessage)}
-                  >
+                  <Button variant="secondary" size="sm" icon={copiedKey === 'sms' ? Check : Copy} onClick={() => copyText('sms', form.smsMessage)}>
                     {copiedKey === 'sms' ? 'Copied' : 'Copy SMS'}
                   </Button>
                 </div>
@@ -389,33 +459,37 @@ function OutreachItemCard({ item, busyId, onSave, onSend, onFollowUp, onDelete, 
 
           {tab === 'followup' && (
             <div className="space-y-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field
+                  label="Interview Date / Time (if scheduled)"
+                  type="datetime-local"
+                  value={form.interviewAt}
+                  onChange={(e) => setForm((f) => ({ ...f, interviewAt: e.target.value }))}
+                />
+                <Field
+                  label="Reply Snippet / Tracker Note"
+                  value={form.replySnippet}
+                  onChange={(e) => setForm((f) => ({ ...f, replySnippet: e.target.value }))}
+                  placeholder="Summary of recruiter reply..."
+                />
+              </div>
               <Field
                 label="Follow-up Subject"
                 value={form.followUpSubject}
                 onChange={(e) => setForm((f) => ({ ...f, followUpSubject: e.target.value }))}
               />
               <TextareaField
-                label="Follow-up Email Body"
+                label="Follow-up Email Body (requires your manual approval to send)"
                 value={form.followUpBody}
                 onChange={(e) => setForm((f) => ({ ...f, followUpBody: e.target.value }))}
-                rows={6}
+                rows={5}
               />
               <div className="flex flex-wrap gap-2">
-                <Button
-                  size="sm"
-                  icon={Send}
-                  onClick={() => onFollowUp(item.id, form)}
-                  disabled={isBusy || !form.recipientEmail.trim()}
-                >
-                  {isBusy ? 'Sending…' : 'Send Follow-up w/ .docx'}
+                <Button size="sm" icon={Send} onClick={() => onFollowUp(item.id, form)} disabled={isBusy || !form.recipientEmail.trim()}>
+                  {isBusy ? 'Sending…' : 'Approve & Send Follow-up'}
                 </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  icon={copiedKey === 'fu' ? Check : Copy}
-                  onClick={() => copyText('fu', `Subject: ${form.followUpSubject}\n\n${form.followUpBody}`)}
-                >
-                  {copiedKey === 'fu' ? 'Copied' : 'Copy Follow-up'}
+                <Button variant="secondary" size="sm" icon={Save} onClick={() => onSave(item.id, form)} disabled={isBusy}>
+                  Save Tracker Notes
                 </Button>
               </div>
             </div>
@@ -431,12 +505,19 @@ export default function OutreachPage({ backendStatus, onOpenResumeById, onQueueC
   const [stats, setStats] = useState({
     total: 0,
     pendingReview: 0,
+    approved: 0,
     sent: 0,
     pendingResponses: 0,
     followUpDue: 0,
     responded: 0,
+    interviewsScheduled: 0,
   });
   const [smtpConfigured, setSmtpConfigured] = useState(false);
+  const [customResumes, setCustomResumes] = useState([]);
+  const [uploadingCustom, setUploadingCustom] = useState(false);
+  const customFileRef = useRef(null);
+  const [latestBatch, setLatestBatch] = useState(null);
+  const [selectedIds, setSelectedIds] = useState(new Set());
   const [loading, setLoading] = useState(true);
   const [sendingAll, setSendingAll] = useState(false);
   const [busyId, setBusyId] = useState(null);
@@ -474,6 +555,8 @@ export default function OutreachPage({ backendStatus, onOpenResumeById, onQueueC
       const res = await api.listOutreach();
       syncStats(res.items, res.stats);
       setSmtpConfigured(Boolean(res.smtpConfigured));
+      if (Array.isArray(res.customResumes)) setCustomResumes(res.customResumes);
+      if (res.latestBatch) setLatestBatch(res.latestBatch);
     } catch (error) {
       notify(error.message || 'Could not load outreach queue.', 'error');
     } finally {
@@ -489,17 +572,20 @@ export default function OutreachPage({ backendStatus, onOpenResumeById, onQueueC
   const smtpOverride = smtpUser.trim() && smtpPass ? { user: smtpUser.trim(), pass: smtpPass } : undefined;
 
   const readyToSendItems = useMemo(
-    () => items.filter((item) => (item.status === 'pending_review' || item.status === 'failed') && item.recipientEmail?.trim()),
-    [items]
+    () =>
+      items.filter(
+        (item) => (item.status === 'pending_review' || item.status === 'approved' || item.status === 'failed') && item.recipientEmail?.trim(),
+      ),
+    [items],
   );
 
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase();
     return items.filter((item) => {
-      if (filter === 'pending' && item.status !== 'pending_review' && item.status !== 'failed') return false;
-      if (filter === 'sent' && item.status !== 'sent' && item.status !== 'followed_up') return false;
+      if (filter === 'pending' && !['pending_review', 'approved', 'failed', 'uncertain'].includes(item.status)) return false;
+      if (filter === 'sent' && !['sent', 'followed_up'].includes(item.status)) return false;
       if (filter === 'followup' && !item.isFollowUpDue) return false;
-      if (filter === 'responded' && item.status !== 'responded') return false;
+      if (filter === 'responded' && !['responded', 'interview_scheduled', 'offer_received'].includes(item.status)) return false;
       if (!q) return true;
       return [item.title, item.company, item.recruiterName, item.recipientEmail, item.recipientPhone, item.platform]
         .filter(Boolean)
@@ -507,16 +593,40 @@ export default function OutreachPage({ backendStatus, onOpenResumeById, onQueueC
     });
   }, [items, filter, query]);
 
+  const toggleSelect = (id) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleSelectReady = () => {
+    setSelectedIds(new Set(readyToSendItems.map((i) => i.id)));
+  };
+
+  const handleApproveSelected = async () => {
+    const targetIds = selectedIds.size ? Array.from(selectedIds) : readyToSendItems.map((i) => i.id);
+    if (!targetIds.length) {
+      notify('Select at least one item to approve.', 'error');
+      return;
+    }
+    try {
+      const res = await api.approveOutreachBatch(targetIds, true);
+      syncStats(res.items, res.stats);
+      notify(`Approved ${res.updatedCount} outreach drafts for batch dispatch.`);
+    } catch (error) {
+      notify(error.message || 'Could not approve selection.', 'error');
+    }
+  };
+
   const handleSaveItem = async (id, form) => {
     setBusyId(id);
     try {
-      const res = await api.updateOutreach(id, form);
-      const next = items.map((i) => (i.id === id ? res.item : i));
-      const pendingReview = next.filter((i) => i.status === 'pending_review').length;
-      setItems(next);
-      setStats((s) => ({ ...s, pendingReview }));
-      onQueueChanged?.(pendingReview);
-      notify('Outreach message updated.');
+      await api.updateOutreach(id, form);
+      await loadOutreach();
+      notify('Outreach draft & tracker notes updated.');
     } catch (error) {
       notify(error.message || 'Could not update outreach draft.', 'error');
     } finally {
@@ -527,11 +637,9 @@ export default function OutreachPage({ backendStatus, onOpenResumeById, onQueueC
   const handleSendOne = async (id, form) => {
     setBusyId(id);
     try {
-      if (form) {
-        await api.updateOutreach(id, form);
-      }
+      if (form) await api.updateOutreach(id, form);
       const res = await api.sendOutreach(id, smtpOverride ? { smtp: smtpOverride } : {});
-      notify(`Sent to ${res.item?.recipientEmail} with ${res.attachedFilename || 'A4 resume'}!`);
+      notify(`Sent to ${res.item?.recipientEmail} with ${res.attachedFilename || 'resume'} attached!`);
       await loadOutreach();
     } catch (error) {
       if (/not configured/i.test(error.message)) setShowSmtpForm(true);
@@ -545,10 +653,8 @@ export default function OutreachPage({ backendStatus, onOpenResumeById, onQueueC
   const handleFollowUp = async (id, form) => {
     setBusyId(id);
     try {
-      if (form) {
-        await api.updateOutreach(id, form);
-      }
-      const res = await api.sendOutreachFollowUp(id, smtpOverride ? { smtp: smtpOverride } : {});
+      if (form) await api.updateOutreach(id, form);
+      const res = await api.sendOutreachFollowUp(id, { approved: true, ...(smtpOverride ? { smtp: smtpOverride } : {}) });
       notify(`Follow-up email sent to ${res.item?.recipientEmail}!`);
       await loadOutreach();
     } catch (error) {
@@ -564,7 +670,7 @@ export default function OutreachPage({ backendStatus, onOpenResumeById, onQueueC
     try {
       await api.updateOutreach(id, { status });
       await loadOutreach();
-      notify(`Marked as ${status.replace('_', ' ')}.`);
+      notify(`Updated status to "${status.replace(/_/g, ' ')}".`);
     } catch (error) {
       notify(error.message || 'Could not update status.', 'error');
     } finally {
@@ -585,23 +691,28 @@ export default function OutreachPage({ backendStatus, onOpenResumeById, onQueueC
     }
   };
 
-  const handleSendAll = async () => {
-    if (!readyToSendItems.length) {
+  const handleSendAll = async (requireApproved = false) => {
+    const idsToSend = selectedIds.size
+      ? readyToSendItems.filter((i) => selectedIds.has(i.id)).map((i) => i.id)
+      : readyToSendItems.map((i) => i.id);
+    if (!idsToSend.length) {
       notify('No pending items have a recruiter email address yet.', 'error');
       return;
     }
     setSendingAll(true);
     try {
-      const ids = readyToSendItems.map((i) => i.id);
       const res = await api.sendAllOutreach({
-        ids,
+        ids: idsToSend,
+        requireApproved,
         ...(smtpOverride ? { smtp: smtpOverride } : {}),
       });
       syncStats(res.items, res.stats);
+      if (res.batch) setLatestBatch(res.batch);
       const summary = [
         `${res.sentCount} sent`,
         res.skippedDuplicates ? `${res.skippedDuplicates} duplicate skipped` : null,
         res.failedCount ? `${res.failedCount} failed` : null,
+        res.uncertainCount ? `${res.uncertainCount} uncertain` : null,
       ]
         .filter(Boolean)
         .join(' · ');
@@ -617,6 +728,17 @@ export default function OutreachPage({ backendStatus, onOpenResumeById, onQueueC
     }
   };
 
+  const handleCancelBatch = async () => {
+    if (!latestBatch?.id) return;
+    try {
+      await api.cancelOutreachBatch(latestBatch.id);
+      notify('Batch cancellation requested.');
+      await loadOutreach();
+    } catch (error) {
+      notify(error.message, 'error');
+    }
+  };
+
   const handleQuickAdd = async (e) => {
     e.preventDefault();
     if (!quickForm.recipientEmail.trim() && !quickForm.recipientPhone.trim()) {
@@ -625,15 +747,7 @@ export default function OutreachPage({ backendStatus, onOpenResumeById, onQueueC
     }
     try {
       await api.createOutreach(quickForm);
-      setQuickForm({
-        title: '',
-        company: '',
-        recruiterName: '',
-        recipientEmail: '',
-        recipientPhone: '',
-        jobUrl: '',
-        jdText: '',
-      });
+      setQuickForm({ title: '', company: '', recruiterName: '', recipientEmail: '', recipientPhone: '', jobUrl: '', jdText: '' });
       setShowQuickAdd(false);
       await loadOutreach();
       notify('Recruiter added and personalized email/WhatsApp/SMS drafts generated!');
@@ -646,12 +760,12 @@ export default function OutreachPage({ backendStatus, onOpenResumeById, onQueueC
     <div className="mx-auto max-w-[1440px] space-y-6">
       <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
         <div>
-          <p className="muted-kicker">Autonomous Recruiter Outreach</p>
+          <p className="muted-kicker">Autonomous Recruiter Outreach &amp; Approval</p>
           <h1 className="mt-2 text-[26px] font-bold tracking-[-.04em] text-slate-900">
-            Outreach Hub &amp; One-Click Batch Sender
+            Outreach Hub &amp; Batch Approval Sender
           </h1>
           <p className="mt-1 max-w-3xl text-[12px] text-slate-500">
-            Review personalized interview emails, WhatsApp messages, and SMS drafts generated from your LinkedIn, Naukri, and Indeed matches — with duplicate recruiter protection and automatic A4 `.docx` resume attachment.
+            Inspect contact provenance, review or edit each personalized Email (.docx/.pdf attached), WhatsApp, and SMS draft, approve batches, and track interviews.
           </p>
         </div>
 
@@ -659,26 +773,77 @@ export default function OutreachPage({ backendStatus, onOpenResumeById, onQueueC
           <Button variant="secondary" size="sm" icon={Plus} onClick={() => setShowQuickAdd((s) => !s)}>
             Add Recruiter
           </Button>
+          <Button variant="secondary" size="sm" onClick={handleSelectReady}>
+            Select Ready
+          </Button>
+          <Button variant="secondary" size="sm" icon={ShieldCheck} onClick={handleApproveSelected}>
+            Approve Selected ({selectedIds.size || readyToSendItems.length})
+          </Button>
           <Button variant="secondary" size="sm" icon={RefreshCw} onClick={loadOutreach} disabled={loading}>
             Refresh
           </Button>
+          {sendingAll && latestBatch?.id && (
+            <Button variant="secondary" size="sm" icon={XCircle} onClick={handleCancelBatch}>
+              Cancel Batch
+            </Button>
+          )}
           <Button
             size="lg"
             icon={Send}
-            onClick={handleSendAll}
+            onClick={() => handleSendAll(false)}
             disabled={sendingAll || readyToSendItems.length === 0}
           >
-            {sendingAll ? 'Sending All…' : `Send All Emails (${readyToSendItems.length})`}
+            {sendingAll ? 'Sending Batch…' : `Send All Emails (${selectedIds.size || readyToSendItems.length})`}
           </Button>
         </div>
       </div>
 
-      <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-5">
-        <StatCard icon={Sparkles} label="Ready to Send" value={stats.pendingReview} foot="Queued drafts" />
-        <StatCard icon={Send} label="Emails Sent" value={stats.sent} foot="Total dispatched" tint="mint" />
+      <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-6">
+        <StatCard icon={Sparkles} label="Ready to Review" value={stats.pendingReview} foot="Queued drafts" />
+        <StatCard icon={ShieldCheck} label="Approved" value={stats.approved} foot="Ready for batch" />
+        <StatCard icon={Send} label="Emails Sent" value={stats.sent} foot="SMTP accepted" tint="mint" />
         <StatCard icon={Clock} label="Pending Replies" value={stats.pendingResponses} foot="Awaiting recruiter" tint="amber" />
-        <StatCard icon={AlertCircle} label="Follow-ups Due" value={stats.followUpDue} foot="Ready to nudge" tint="amber" />
-        <StatCard icon={CheckCircle2} label="Responded" value={stats.responded} foot="Interview traction" tint="mint" />
+        <StatCard icon={AlertCircle} label="Follow-ups Due" value={stats.followUpDue} foot="Needs approval" tint="amber" />
+        <StatCard icon={CheckCircle2} label="Interviews / Replies" value={stats.responded} foot={`${stats.interviewsScheduled} interviews`} tint="mint" />
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-[11px]">
+        <div className="min-w-0">
+          <strong className="text-slate-800">Pre-Built Custom Resume Option:</strong>{' '}
+          <span className="text-slate-500">
+            {customResumes.length
+              ? `Ready: "${customResumes[0].label}" (${customResumes[0].fileName}). Pick "My Uploaded Resume" inside any draft if you prefer it over the AI-generated version.`
+              : 'If you prefer a resume you already designed externally (PDF or DOCX), upload it here and attach it in any draft.'}
+          </span>
+        </div>
+        {backendStatus === 'connected' && (
+          <div className="flex items-center gap-2">
+            <input
+              ref={customFileRef}
+              type="file"
+              accept=".pdf,.docx"
+              className="hidden"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (!file) return;
+                setUploadingCustom(true);
+                try {
+                  const res = await api.uploadCustomResume(file, '', true);
+                  await loadOutreach();
+                  notify(`Uploaded "${res.resume.label}" (${res.resume.fileName}). Select "My Uploaded Resume" to attach it.`);
+                } catch (err) {
+                  notify(err.message || 'Could not upload custom resume.', 'error');
+                } finally {
+                  setUploadingCustom(false);
+                }
+              }}
+            />
+            <Button size="sm" variant="secondary" icon={Upload} onClick={() => customFileRef.current?.click()} disabled={uploadingCustom}>
+              {uploadingCustom ? 'Uploading…' : customResumes.length ? 'Upload Another PDF/DOCX' : 'Upload My Own Resume'}
+            </Button>
+          </div>
+        )}
       </div>
 
       {(!smtpConfigured || showSmtpForm) && (
@@ -686,40 +851,24 @@ export default function OutreachPage({ backendStatus, onOpenResumeById, onQueueC
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="text-[12px] font-bold text-slate-800">
-                {smtpConfigured ? 'Temporary SMTP Override' : 'Configure Gmail SMTP for 1-Click Resume Attachment Sending'}
+                {smtpConfigured ? 'Temporary SMTP Override' : 'Configure Gmail SMTP for Batch Email Dispatch'}
               </p>
               <p className="mt-0.5 text-[11px] text-slate-600">
-                Save your Gmail + 16-character App Password permanently in{' '}
+                Save your Gmail + 16-character App Password in{' '}
                 <button type="button" onClick={onNavigateAgent} className="font-semibold text-violet-700 underline">
                   AI Agent Settings
                 </button>
                 , or enter them here for this session.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowSmtpForm((s) => !s)}
-              className="text-[11px] font-semibold text-slate-600 underline"
-            >
+            <button type="button" onClick={() => setShowSmtpForm((s) => !s)} className="text-[11px] font-semibold text-slate-600 underline">
               {showSmtpForm ? 'Hide' : 'Enter SMTP here'}
             </button>
           </div>
           {showSmtpForm && (
             <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
-              <Field
-                label="Gmail Address"
-                type="email"
-                value={smtpUser}
-                onChange={(e) => setSmtpUser(e.target.value)}
-                placeholder="you@gmail.com"
-              />
-              <Field
-                label="Gmail App Password (16 chars)"
-                type="password"
-                value={smtpPass}
-                onChange={(e) => setSmtpPass(e.target.value)}
-                placeholder="xxxx xxxx xxxx xxxx"
-              />
+              <Field label="Gmail Address" type="email" value={smtpUser} onChange={(e) => setSmtpUser(e.target.value)} placeholder="you@gmail.com" />
+              <Field label="Gmail App Password (16 chars)" type="password" value={smtpPass} onChange={(e) => setSmtpPass(e.target.value)} placeholder="xxxx xxxx xxxx xxxx" />
             </div>
           )}
         </div>
@@ -729,57 +878,17 @@ export default function OutreachPage({ backendStatus, onOpenResumeById, onQueueC
         <form onSubmit={handleQuickAdd} className="soft-card space-y-3 p-5">
           <p className="text-[13px] font-bold text-slate-800">Queue Recruiter Contact Manually</p>
           <div className="grid gap-3 sm:grid-cols-3">
-            <Field
-              label="Role Title"
-              value={quickForm.title}
-              onChange={(e) => setQuickForm((f) => ({ ...f, title: e.target.value }))}
-              placeholder="Full Stack Developer"
-            />
-            <Field
-              label="Company"
-              value={quickForm.company}
-              onChange={(e) => setQuickForm((f) => ({ ...f, company: e.target.value }))}
-              placeholder="Acme Tech"
-            />
-            <Field
-              label="Recruiter Name"
-              value={quickForm.recruiterName}
-              onChange={(e) => setQuickForm((f) => ({ ...f, recruiterName: e.target.value }))}
-              placeholder="Priya Sharma"
-            />
-            <Field
-              label="Recruiter Email"
-              type="email"
-              value={quickForm.recipientEmail}
-              onChange={(e) => setQuickForm((f) => ({ ...f, recipientEmail: e.target.value }))}
-              placeholder="hr@acme.com"
-            />
-            <Field
-              label="Recruiter Phone / WhatsApp"
-              value={quickForm.recipientPhone}
-              onChange={(e) => setQuickForm((f) => ({ ...f, recipientPhone: e.target.value }))}
-              placeholder="+91 98765 43210"
-            />
-            <Field
-              label="Job URL"
-              value={quickForm.jobUrl}
-              onChange={(e) => setQuickForm((f) => ({ ...f, jobUrl: e.target.value }))}
-              placeholder="https://www.naukri.com/..."
-            />
+            <Field label="Role Title" value={quickForm.title} onChange={(e) => setQuickForm((f) => ({ ...f, title: e.target.value }))} placeholder="Full Stack Developer" />
+            <Field label="Company" value={quickForm.company} onChange={(e) => setQuickForm((f) => ({ ...f, company: e.target.value }))} placeholder="Acme Tech" />
+            <Field label="Recruiter Name" value={quickForm.recruiterName} onChange={(e) => setQuickForm((f) => ({ ...f, recruiterName: e.target.value }))} placeholder="Priya Sharma" />
+            <Field label="Recruiter Email" type="email" value={quickForm.recipientEmail} onChange={(e) => setQuickForm((f) => ({ ...f, recipientEmail: e.target.value }))} placeholder="hr@acme.com" />
+            <Field label="Recruiter Phone / WhatsApp" value={quickForm.recipientPhone} onChange={(e) => setQuickForm((f) => ({ ...f, recipientPhone: e.target.value }))} placeholder="+91 98765 43210" />
+            <Field label="Job URL" value={quickForm.jobUrl} onChange={(e) => setQuickForm((f) => ({ ...f, jobUrl: e.target.value }))} placeholder="https://www.naukri.com/..." />
           </div>
-          <TextareaField
-            label="Job Description Snippet (optional — enriches personalization)"
-            value={quickForm.jdText}
-            onChange={(e) => setQuickForm((f) => ({ ...f, jdText: e.target.value }))}
-            rows={3}
-          />
+          <TextareaField label="Job Description Snippet (optional)" value={quickForm.jdText} onChange={(e) => setQuickForm((f) => ({ ...f, jdText: e.target.value }))} rows={3} />
           <div className="flex gap-2">
-            <Button type="submit" size="sm" icon={Plus}>
-              Generate Email, WhatsApp &amp; SMS Draft
-            </Button>
-            <Button variant="secondary" size="sm" onClick={() => setShowQuickAdd(false)}>
-              Cancel
-            </Button>
+            <Button type="submit" size="sm" icon={Plus}>Generate Email, WhatsApp &amp; SMS Draft</Button>
+            <Button variant="secondary" size="sm" onClick={() => setShowQuickAdd(false)}>Cancel</Button>
           </div>
         </form>
       )}
@@ -788,10 +897,10 @@ export default function OutreachPage({ backendStatus, onOpenResumeById, onQueueC
         <div className="flex flex-wrap gap-1.5">
           {[
             { id: 'all', label: `All (${items.length})` },
-            { id: 'pending', label: `Ready (${stats.pendingReview})` },
-            { id: 'sent', label: `Pending Reply (${stats.pendingResponses})` },
+            { id: 'pending', label: `Pending (${stats.pendingReview})` },
+            { id: 'sent', label: `Awaiting Reply (${stats.pendingResponses})` },
             { id: 'followup', label: `Follow-up Due (${stats.followUpDue})` },
-            { id: 'responded', label: `Responded (${stats.responded})` },
+            { id: 'responded', label: `Responded / Interviews (${stats.responded})` },
           ].map((tabItem) => (
             <button
               key={tabItem.id}
@@ -824,15 +933,11 @@ export default function OutreachPage({ backendStatus, onOpenResumeById, onQueueC
         <div className="soft-card p-10 text-center">
           <p className="text-[14px] font-bold text-slate-800">No outreach drafts in this view yet</p>
           <p className="mt-1 text-[12px] text-slate-500">
-            Browse jobs on LinkedIn, Naukri, or Indeed with the AlignCV extension, or run the AI Agent to auto-generate personalized interview emails, WhatsApp, and SMS drafts.
+            Browse jobs on LinkedIn, Naukri, or Indeed with the extension, or run Auto-Discover in AI Agent.
           </p>
           <div className="mt-4 flex justify-center gap-2">
-            <Button size="sm" onClick={onNavigateAgent}>
-              Open AI Agent
-            </Button>
-            <Button variant="secondary" size="sm" icon={Plus} onClick={() => setShowQuickAdd(true)}>
-              Add Recruiter Manually
-            </Button>
+            <Button size="sm" onClick={onNavigateAgent}>Open AI Agent</Button>
+            <Button variant="secondary" size="sm" icon={Plus} onClick={() => setShowQuickAdd(true)}>Add Recruiter Manually</Button>
           </div>
         </div>
       ) : (
@@ -841,6 +946,9 @@ export default function OutreachPage({ backendStatus, onOpenResumeById, onQueueC
             <OutreachItemCard
               key={item.id}
               item={item}
+              customResumes={customResumes}
+              selected={selectedIds.has(item.id)}
+              onToggleSelect={() => toggleSelect(item.id)}
               busyId={busyId}
               onSave={handleSaveItem}
               onSend={handleSendOne}

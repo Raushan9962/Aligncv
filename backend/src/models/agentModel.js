@@ -62,28 +62,13 @@ export function sanitizeAgentSettings(raw) {
 
 export function upsertAgentSettings(userId, patch = {}) {
   const current = getAgentSettingsRaw(userId);
-  const allowedProviders = new Set(['auto', 'gemini', 'groq', 'openai', 'local']);
   const next = {
-    provider: allowedProviders.has(patch.provider) ? patch.provider : current.provider,
-    geminiApiKey:
-      patch.clearGeminiKey
-        ? ''
-        : typeof patch.geminiApiKey === 'string' && patch.geminiApiKey.trim()
-          ? patch.geminiApiKey.trim()
-          : current.geminiApiKey,
-    openaiApiKey:
-      patch.clearOpenaiKey
-        ? ''
-        : typeof patch.openaiApiKey === 'string' && patch.openaiApiKey.trim()
-          ? patch.openaiApiKey.trim()
-          : current.openaiApiKey,
-    groqApiKey:
-      patch.clearGroqKey
-        ? ''
-        : typeof patch.groqApiKey === 'string' && patch.groqApiKey.trim()
-          ? patch.groqApiKey.trim()
-          : current.groqApiKey,
-    model: typeof patch.model === 'string' ? patch.model.trim().slice(0, 120) : current.model,
+    // Platform AI provider, model, and API keys are centrally managed via backend .env
+    provider: 'auto',
+    geminiApiKey: '',
+    openaiApiKey: '',
+    groqApiKey: '',
+    model: '',
     autoPilot: patch.autoPilot !== undefined ? Boolean(patch.autoPilot) : current.autoPilot,
     minMatchScore:
       patch.minMatchScore !== undefined
@@ -150,8 +135,8 @@ export function createAgentRun(userId, run) {
     .prepare(
       `INSERT INTO agent_runs(
         id, user_id, resume_id, job_url, recipient_email, title, company, platform,
-        provider_used, status, email_sent, match_score, ats_score, trace_json, created_at
-      ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        provider_used, status, cancelled, email_sent, match_score, ats_score, trace_json, created_at
+      ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       id,
@@ -164,6 +149,7 @@ export function createAgentRun(userId, run) {
       run.platform || '',
       run.providerUsed || 'local-rules',
       run.status || 'completed',
+      run.cancelled ? 1 : 0,
       run.emailSent ? 1 : 0,
       Number(run.matchScore || 0),
       Number(run.atsScore || 0),
@@ -171,6 +157,58 @@ export function createAgentRun(userId, run) {
       createdAt,
     );
   return { id, ...run, createdAt };
+}
+
+export function findAgentRunForUser(runId, userId) {
+  const row = getDb().prepare('SELECT * FROM agent_runs WHERE id = ? AND user_id = ?').get(runId, userId);
+  if (!row) return null;
+  return {
+    id: row.id,
+    resumeId: row.resume_id,
+    jobUrl: row.job_url,
+    recipientEmail: row.recipient_email,
+    title: row.title,
+    company: row.company,
+    platform: row.platform,
+    providerUsed: row.provider_used,
+    status: row.status,
+    cancelled: Boolean(row.cancelled),
+    emailSent: Boolean(row.email_sent),
+    matchScore: row.match_score,
+    atsScore: row.ats_score,
+    trace: JSON.parse(row.trace_json || '[]'),
+    createdAt: row.created_at,
+  };
+}
+
+export function cancelAgentRunForUser(runId, userId) {
+  const res = getDb()
+    .prepare("UPDATE agent_runs SET cancelled = 1, status = 'cancelled' WHERE id = ? AND user_id = ?")
+    .run(runId, userId);
+  return res.changes > 0;
+}
+
+export function updateAgentRunProgress(runId, userId, patch = {}) {
+  const current = findAgentRunForUser(runId, userId);
+  if (!current) return null;
+  getDb()
+    .prepare(
+      `UPDATE agent_runs SET
+         resume_id = ?, provider_used = ?, status = ?, email_sent = ?, match_score = ?, ats_score = ?, trace_json = ?
+       WHERE id = ? AND user_id = ?`,
+    )
+    .run(
+      patch.resumeId ?? current.resumeId,
+      patch.providerUsed ?? current.providerUsed,
+      patch.status ?? current.status,
+      (patch.emailSent !== undefined ? patch.emailSent : current.emailSent) ? 1 : 0,
+      Number(patch.matchScore ?? current.matchScore),
+      Number(patch.atsScore ?? current.atsScore),
+      JSON.stringify(patch.trace ?? current.trace),
+      runId,
+      userId,
+    );
+  return findAgentRunForUser(runId, userId);
 }
 
 export function hasAutoSentEmailForJob(userId, jobUrl, recipientEmail) {

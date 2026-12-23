@@ -50,6 +50,13 @@ export default function App() {
   const [backendStatus, setBackendStatus] = useState('connecting');
   const [backendReady, setBackendReady] = useState(false);
   const [pendingOutreachCount, setPendingOutreachCount] = useState(0);
+  const [dashboardMeta, setDashboardMeta] = useState({
+    sources: [],
+    jobs: [],
+    outreachItems: [],
+    outreachStats: {},
+    agentRuns: [],
+  });
   const toastTimer = useRef(null);
 
   useEffect(() => {
@@ -68,18 +75,51 @@ export default function App() {
     toastTimer.current = setTimeout(() => setToast(null), 3200);
   };
 
-  const loadWorkspaceForUser = async (user, isNewAccount = false) => {
-    setBackendStatus('connecting');
-    setBackendReady(false);
+  const refreshDashboardMeta = async () => {
     try {
-      const [remoteProfile, remoteHistory, remoteOutreach] = await Promise.all([
-        api.getProfile(),
-        api.listResumes(),
+      const [remoteSources, remoteJobs, remoteOutreach, remoteRuns] = await Promise.all([
+        api.getSources().catch(() => null),
+        api.listJobs().catch(() => null),
         api.listOutreach().catch(() => null),
+        api.getAgentRuns().catch(() => null),
       ]);
       if (remoteOutreach?.stats) {
         setPendingOutreachCount(remoteOutreach.stats.pendingReview ?? 0);
       }
+      setDashboardMeta({
+        sources: remoteSources?.config?.sources || [],
+        jobs: remoteJobs?.jobs || [],
+        outreachItems: remoteOutreach?.items || [],
+        outreachStats: remoteOutreach?.stats || {},
+        agentRuns: remoteRuns?.runs || [],
+      });
+    } catch {
+      /* optional dashboard summary */
+    }
+  };
+
+  const loadWorkspaceForUser = async (user, isNewAccount = false) => {
+    setBackendStatus('connecting');
+    setBackendReady(false);
+    try {
+      const [remoteProfile, remoteHistory, remoteOutreach, remoteSources, remoteJobs, remoteRuns] = await Promise.all([
+        api.getProfile(),
+        api.listResumes(),
+        api.listOutreach().catch(() => null),
+        api.getSources().catch(() => null),
+        api.listJobs().catch(() => null),
+        api.getAgentRuns().catch(() => null),
+      ]);
+      if (remoteOutreach?.stats) {
+        setPendingOutreachCount(remoteOutreach.stats.pendingReview ?? 0);
+      }
+      setDashboardMeta({
+        sources: remoteSources?.config?.sources || [],
+        jobs: remoteJobs?.jobs || [],
+        outreachItems: remoteOutreach?.items || [],
+        outreachStats: remoteOutreach?.stats || {},
+        agentRuns: remoteRuns?.runs || [],
+      });
       if (remoteProfile.initialized) {
         setProfile(remoteProfile.profile);
         setProfileIsDemo(!!remoteProfile.profileIsDemo);
@@ -478,6 +518,29 @@ export default function App() {
     }
   };
 
+  const exportCurrentPdf = async () => {
+    if (!draft.tailored) {
+      notify('Build the preview before downloading.', 'error');
+      return;
+    }
+    const record = saveCurrentResume(null, true);
+    if (!record) return;
+    if (backendStatus !== 'connected') {
+      window.print();
+      return;
+    }
+    try {
+      await api.saveResume(record);
+      const blob = await api.downloadPdf(record.id);
+      downloadBlob(blob, `${safeFilename(record.profileSnapshot?.personal?.name)}_${safeFilename(record.title)}.pdf`);
+      notify('PDF resume downloaded.');
+    } catch (error) {
+      console.error(error);
+      notify('Could not export PDF. Using browser print view instead.', 'error');
+      window.print();
+    }
+  };
+
   const exportSaved = async (record) => {
     try {
       if (backendStatus === 'connected') {
@@ -753,9 +816,13 @@ export default function App() {
               profile={profile}
               history={history}
               profileIsDemo={profileIsDemo}
+              dashboardMeta={dashboardMeta}
               onCreate={() => startNew()}
               onTrySample={() => startNew(true)}
-              onNavigate={navigate}
+              onNavigate={(nextPage) => {
+                if (nextPage === 'overview') refreshDashboardMeta();
+                navigate(nextPage);
+              }}
               onOpenResume={openSavedResume}
             />
           )}
@@ -765,11 +832,12 @@ export default function App() {
               profile={profile}
               backendStatus={backendStatus}
               onOpenResume={openSavedResume}
+              onNavigateOutreach={() => navigate('outreach')}
               onRunsSynced={async () => {
                 try {
-                  const [h, o] = await Promise.all([api.listResumes(), api.listOutreach().catch(() => null)]);
+                  const h = await api.listResumes();
                   setHistory(h);
-                  if (o?.stats) setPendingOutreachCount(o.stats.pendingReview ?? 0);
+                  await refreshDashboardMeta();
                 } catch {
                   /* ignore */
                 }
@@ -798,7 +866,10 @@ export default function App() {
                   notify('Saved resume not found for this outreach entry.', 'error');
                 }
               }}
-              onQueueChanged={(count) => setPendingOutreachCount(count)}
+              onQueueChanged={(count) => {
+                setPendingOutreachCount(count);
+                refreshDashboardMeta();
+              }}
               onNavigateAgent={() => navigate('agent')}
               notify={notify}
             />
@@ -810,6 +881,15 @@ export default function App() {
               updateProfile={updateProfile}
               profileIsDemo={profileIsDemo}
               backendStatus={backendStatus}
+              currentUser={currentUser}
+              onUserUpdated={(user) => setCurrentUser(user)}
+              onAccountDeleted={() => {
+                setAuthToken('');
+                setCurrentUser(null);
+                setHistory([]);
+                setDraft(newDraft());
+                setPage('overview');
+              }}
               onResetDemo={resetDemo}
               fromWizard={profileReturn}
               onReturnToBuilder={() => {
@@ -840,6 +920,7 @@ export default function App() {
               onDownload={exportSaved}
               onDelete={removeResume}
               onCreate={() => startNew()}
+              notify={notify}
             />
           )}
 
@@ -910,9 +991,12 @@ export default function App() {
                   draft={draft}
                   setDraft={setDraft}
                   profile={profile}
+                  backendStatus={backendStatus}
+                  notify={notify}
                   onBack={() => setStep(3)}
                   onSave={Object.assign(() => saveCurrentResume(), { saved: !!draft.savedId })}
                   onDownload={exportCurrent}
+                  onDownloadPdf={exportCurrentPdf}
                   onPrint={printCurrent}
                   onOpenPortal={openPortalForApplication}
                   onMarkApplied={markAsApplied}

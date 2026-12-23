@@ -1,74 +1,42 @@
-# AlignCV — Project Audit & Readiness Report
+# AlignCV — Project Audit & Requirement Matrix
 
-**Audit Date:** 2026-12-23  
-**Workspace Audited:** `C:\Users\HP\Downloads\aligncv-fullstack\aligncv`  
-**Environment:** Windows · Node `v26.14.0` · Express `^4.21.2` · React `18` / Vite `6.4.6` · Built-in `node:sqlite` (`DatabaseSync`)
+## A. Project Overview (Observed Inventory)
 
----
+- **Stack**: React 18 + Vite 6 + Tailwind CSS (`frontend/`), Express.js `^4.21.2` + Node.js `v26.14.0` + built-in `node:sqlite` (`backend/`), Chrome/Edge Manifest V3 (`extension/`).
+- **Frontend Pages (10 files)**: `AuthPage.jsx`, `OverviewPage.jsx`, `AgentPage.jsx`, `OutreachPage.jsx`, `HistoryPage.jsx`, `ProfilePage.jsx`, plus 4 builder steps (`ResumeStep.jsx`, `JobStep.jsx`, `AnalysisStep.jsx`, `ReviewStep.jsx`).
+- **Backend API Endpoints (50 endpoints across 7 route modules)**: `index.js` (`/health`), `authRoutes.js` (11), `profileRoutes.js` (2), `resumeRoutes.js` (12), `sourceRoutes.js` (6), `agentRoutes.js` (6), `outreachRoutes.js` (12).
+- **Database Schema (13 SQLite tables across 6 model modules)**: `app_state`, `users`, `sessions`, `profiles`, `resumes`, `agent_settings`, `agent_runs`, `user_sources`, `jobs`, `outreach_items`, `send_batches`, `send_attempts`, `audit_events` — migrated additively via `ensureColumns()`.
+- **AI / Discovery / Document Services (7 modules)**: `agentService.js`, `discoveryService.js`, `enrichmentService.js`, `tailorService.js`, `llmService.js`, `fileService.js`, `emailService.js`.
 
-## A. Project Overview
+## B. Complete Requirement Matrix
 
-| Inventory Item | Count / Details | Notes |
-|---|---|---|
-| **Frontend Pages / Views** | 6 top-level views + 4 wizard steps | `AuthPage`, `OverviewPage`, `ProfilePage`, `AgentPage`, `OutreachPage`, `HistoryPage` + `ResumeStep`, `JobStep`, `AnalysisStep`, `ReviewStep` |
-| **Backend API Endpoints** | **29** endpoints across 6 route modules | `health` (1), `auth` (4), `profile` (2), `resume/jd/email` (11), `agent` (4), `outreach` (7) |
-| **AI Agents / Pipelines** | **1** 5-step Career Agent + **3** helper pipelines | `executeCareerAgent` (Intel/Enrichment → Fit Gate → Tailoring → ATS Critic → Outreach/Send); `analyzeJobDescription`, `tailorProfile`, `enrichCompanyContacts` |
-| **External Integrations** | **5** (3 LLM + 1 SMTP + 1 HTTP enrichment) | Groq (`/openai/v1/chat/completions`), Gemini (`generateContent`), OpenAI (`/v1/chat/completions`), Nodemailer SMTP, SSRF-safe public URL contact fetcher |
-| **Database Tables / Models** | **7** SQLite tables across **5** model files | `users`, `sessions`, `profiles`, `resumes`, `agent_settings`, `agent_runs`, `outreach_items` |
-| **Chrome / Edge Extension** | **1** Manifest V3 extension | `manifest.json`, `background.js`, `content.js` (Shadow DOM drawer), `extractor.js`, `popup.html`, `popup.js` |
+| Requirement | Status | Evidence (Files & Tests) | Gaps / External Limitations |
+| :--- | :--- | :--- | :--- |
+| Email registration, login, session persistence & duplicate check | `working` | `authController.js`, `userModel.js`, `AuthPage.jsx` (`AUTH-01`, `AUTH-03`, `UI-01`, `UI-02`) | None |
+| Email verification & password reset (token + SMTP dispatch) | `working` | `/verify-email`, `/resend-verification`, `/forgot-password`, `/reset-password` (`AUTH-01`, `AUTH-02`) | Live email delivery of reset/verify codes requires configured SMTP (`ALIGNCV_SMTP_*` or user SMTP) |
+| Active session listing, revocation & cascade account deletion | `working` | `/sessions`, `/sessions/:prefix`, `/account`, `ProfilePage.jsx` (`AUTH-03`, `OPS-01`) | None |
+| Google OAuth Login | `missing` | — | Not implemented; requires OAuth client credentials & callback flow |
+| Master Profile (extended fields: salary, notice period, GitHub, portfolio, work mode) | `working` | `ProfilePage.jsx`, `profileController.js`, `helpers.js` (`PROF-01`, `UI-03`) | None |
+| Resume parsing (DOCX, PDF, TXT; empty/corrupt/unsupported/scanned fallback) | `working` | `fileService.js`, `resumeController.js` (`PROF-02`) | Scanned image-only PDFs return `scannedWarning` without OCR to avoid inventing data |
+| Public job discovery feeds (Remotive, Arbeitnow, Greenhouse, Lever, Ashby) & filters | `working` | `discoveryService.js`, `sourceJobModel.js`, `AgentPage.jsx` (`JOBS-01`, live feed test `72` scanned / `6` matched) | LinkedIn, Naukri, Indeed, Wellfound, Foundit lack open unauthenticated job search APIs and require browser extension tab capture |
+| Job matching weights, explanation & undisclosed `unknownFields` | `working` | `tailorService.js` (`analyzeJobDescription`), `sourceJobModel.js` (`JOBS-01`, `AI-01`) | None |
+| Contact discovery with provenance (`job_specific` vs `general_company` vs `not_found`) | `working` | `enrichmentService.js`, `outreachModel.js` (`CONT-01`) | Private emails/phones are never inferred; unavailable contacts link back to official job URL |
+| Fact-safe AI tailoring + prompt-injection JD sanitization + `Hiring Team` fallback | `working` | `tailorService.js` (`sanitizeUntrustedJdText`), `agentService.js` (`AI-01`, live Groq test) | None |
+| A4 single-column DOCX & native PDF export (`export.docx`, `export.pdf`) | `working` | `fileService.js` (`createDocx`, `createPdf`), `ReviewStep.jsx` (`AI-01` verified via `mammoth` & `pdfjs-dist`) | None |
+| Bulk approval gate, idempotency keys, batch cancel & `uncertain` reconciliation | `working` | `outreachController.js`, `outreachModel.js`, `OutreachPage.jsx` (`BULK-01`) | Mock SMTP tested end-to-end; live Gmail SMTP not run in automated tests |
+| WhatsApp & SMS drafts + user-initiated click + consent gate | `partial` | `tailorService.js`, `outreachController.js` (`/whatsapp`), `OutreachPage.jsx` (`WA-TRK-01`) | Official WhatsApp Cloud API automated sending returns `501` without `ALIGNCV_WHATSAPP_TOKEN`/`PHONE_ID` |
+| Application tracking, interviews, reminders & auto-cancel follow-up after reply | `working` | `outreachModel.js`, `outreachController.js`, `OverviewPage.jsx`, `OutreachPage.jsx` (`WA-TRK-01`) | Automated Gmail/IMAP inbox polling for reply detection is not implemented (manual reply snippet / status tracking works) |
+| Browser extension DOM extraction & search badges (LinkedIn, Naukri, Indeed) | `partial` | `extension/extractor.js`, `content.js`, `popup.js` (`audit_groq_scale_ext.mjs`, `EXT_SYNTAX_OK`) | Verified on headless Edge HTML fixtures; live logged-in LinkedIn/Naukri/Indeed extension clicks require manual interactive browser session |
+| Admin multi-tenant management console | `missing` | — | Not implemented (`audit_events` and health endpoints exist per user/system, no multi-tenant admin UI) |
 
-### Implemented vs. Partial vs. Missing Features
+## C. Execution Summary
 
-| Feature Area | Status | What Exists in Codebase | Gaps / Missing |
-|---|---|---|---|
-| Auth & Multi-user Isolation | Implemented | Register, Login, Bearer session (`sessions`), Logout, `me`, per-user SQLite scoping | No Forgot/Reset Password flow, no Account Deletion endpoint/UI |
-| Master Profile | Implemented (Core) | Personal, Summary, Experience (add/remove roles + bullets), Education (add/remove), Skills, Projects (add/remove), Certifications, Resume auto-fill | No dedicated fields for Salary (current/expected), Notice period, GitHub/Portfolio split, Preferred locations/work-mode |
-| Resume Parsing (`.docx`, `.pdf`, `.txt`) | Implemented (Text-based) | `mammoth` for DOCX, `pdfjs-dist` for text PDF, UTF-8 TXT, structured section parser | Scanned image-only PDFs return empty text (no OCR) |
-| Job Discovery | **Partial (Extension-only)** | DOM extraction + search card skill badges on LinkedIn, Naukri, Indeed; generic fallback on career pages | No automated backend portal crawler/API for LinkedIn, Naukri, Indeed, Glassdoor, Wellfound, Foundit, Cutshort, Instahyre, Hirist, Internshala, Greenhouse, Lever, Ashby |
-| AI JD Analysis & ATS Scoring | Implemented | Deterministic `KEYWORD_BANK` + custom profile skills matching (0–100) + LLM JSON refinement + ATS critic | Score uses keyword coverage + structural ATS rubric (no weighted experience-years or education-level parser yet) |
-| Tailored Resume Builder & A4 Export | Implemented | Live 4-step editor, real-time A4 sheet preview, `.docx` export (`docx`), browser print-to-PDF | `.pdf` binary server generation for email attachment is not implemented (emails attach `.docx`) |
-| HR & Company Research | Partial | Public JD email/phone/recruiter/website extraction + SSRF-guarded fetch of `/`, `/careers`, `/contact` | No paid/authorized LinkedIn/Apollo/Hunter lookup; fails when portal hides contact info behind login/apply forms |
-| AI Outreach & Outreach Hub | Implemented | Personalized Interview Email, WhatsApp (`wa.me`), SMS (`sms:`), Follow-up email; Outreach Hub preview/edit, **Send All Emails**, duplicate guard, status tracking | No cover-letter/referral/LinkedIn-DM generator UI; WhatsApp/SMS open client apps rather than server API dispatch |
-
----
-
-## B. Test Summary (Across Latest Post-Fix Runs)
-
-| Metric | Count | Notes |
-|---|---|---|
-| **Automated Backend & Integration Suites** | 12 (`audit_backend_full.mjs`) + 4 (`audit_groq_edge_cases.mjs`) + 1 (`audit_groq_scale_ext.mjs`) | All executed cleanly against isolated temp SQLite DBs & local mock servers |
-| **Live Browser E2E Flows (Edge CDP)** | 10 (`UI-01` to `UI-10`) | Executed on isolated Vite + Express instance after all fixes (`consoleErrors: 0`, `pageExceptions: 0`) |
-| **Live External Provider Check (`test_live_env.mjs`)** | 1 Passed (Groq `openai/gpt-oss-120b`), 1 Blocked (SMTP) | Gemini & OpenAI unconfigured in `.env`; live Gmail SMTP unconfigured in `.env` |
-| **Passed** | **28** executed test cases (Backend + Browser + Scale/Extension + Groq Edge + Live Groq) | Zero failures on latest post-fix run |
-| **Failed** | **0** remaining failures (2 test runs failed during audit before bug fixes and passed on retest) | See `BUG_FIX_REPORT.md` |
-| **Blocked (Missing Credentials / External Portals)** | **15** external/credential-dependent checks | Live Gmail SMTP, Gemini API, OpenAI API, live authenticated portal pages (LinkedIn/Naukri/Indeed/etc.) |
-| **Bugs Found & Fixed** | **8** bugs fixed in codebase during audit | Groq `/api/health`, CORS local ports, `favicon.ico` 404, Back/Forward history, Profile Remove buttons, Batch `'failed'` retry, AI/MERN keywords, 5+5 Indian phone regex |
-
----
-
-## D. Integration Status Separation
-
-| Integration | Verification Method | Current Status |
-|---|---|---|
-| **Groq Chat Completions API** | Live API tested (`groq:openai/gpt-oss-120b`) + Mock edge tests | **LIVE VERIFIED** |
-| **Gemini & OpenAI APIs** | Code inspected; `.env` keys absent | **BLOCKED (No credentials in `.env`)** |
-| **Nodemailer SMTP + `.docx` Attach** | Local mock SMTP socket server (MIME + `.docx` bytes verified); `.env` Gmail creds empty | **MOCK VERIFIED / LIVE BLOCKED (No SMTP creds)** |
-| **Express API + `node:sqlite` DB** | Functional API suite + 1,000-record scale test + multi-user isolation | **END-TO-END VERIFIED** |
-| **React/Vite Web UI** | Real headless Microsoft Edge CDP automation (`UI-01` to `UI-10`) | **BROWSER VERIFIED** |
-| **Extension Extractor (`extractor.js`)** | Executed in live Edge DOM against LinkedIn & Naukri HTML fixtures | **MOCK DOM VERIFIED (Live portal tabs require user login)** |
-| **Live Job Portals (LinkedIn, Naukri, Indeed, etc.)** | Extension code inspected; live logged-in portal tabs not accessible in sandbox | **BLOCKED (Requires user browser session / portal auth)** |
-
----
-
-## E. Final Readiness Report
-
-- **Production Readiness:** Ready for **local/personal workflow automation** (Account/Profile → Extension JD capture on LinkedIn/Naukri/Indeed → Groq AI tailoring + A4 `.docx` generation → Outreach Hub review + 1-click batch send once Gmail App Password is added). Not yet multi-tenant SaaS hardened (no password reset, no server-side `.pdf` renderer, no encrypted secret vault at rest beyond local SQLite file).
-- **Missing Configurations & Required Credentials (User Side):**
-  1. `ALIGNCV_SMTP_USER` and `ALIGNCV_SMTP_PASS` (16-char Gmail App Password) in `backend/.env` or **AI Agent** settings for live email delivery.
-  2. Optional `GEMINI_API_KEY` / `OPENAI_API_KEY` if multi-provider fallback beyond `GROQ_API_KEY` is desired.
-  3. Optional `GROQ_MODEL=openai/gpt-oss-120b` in `backend/.env` (note: backend auto-fallback already recovers from inaccessible `llama-3.3-70b-versatile`).
-- **Remaining Limitations:**
-  1. Image-only scanned PDFs cannot be parsed (no OCR library).
-  2. Automated email attachments send `.docx` only; PDF relies on browser `Print / save PDF`.
-  3. Job portals without public APIs cannot be crawled server-side in background every 30 minutes without violating TOS or requiring user browser extension tabs.
-- **Next Development Priorities:** See `FEATURE_RECOMMENDATIONS.md`.
+| Suite / Check | Result | Scope & Mode |
+| :--- | :--- | :--- |
+| Section 7 Acceptance Suite (`test_acceptance_all.mjs`) | **12 / 12 PASS** | Isolated temp SQLite DB + local mock SMTP (`BULK-01` timeouts/bounces) + `pdfjs-dist`/`mammoth` verification |
+| Real Headless Edge Browser E2E (`audit_browser_e2e.mjs`) | **10 / 10 PASS** | Real Chromium/Edge CDP, Vite dev server, isolated DB, `0` console errors, `0` exceptions, mobile + tablet verified |
+| Live Groq & Discovery Check (`test_live_groq_discovery.mjs`) | **PASS** | Live `groq:openai/gpt-oss-120b` (1,918 ms, injection blocked) + live Remotive (12) & Arbeitnow (60) feeds (2,565 ms) |
+| Groq Edge Cases & Fallback (`audit_groq_edge_cases.mjs`) | **4 / 4 PASS** | Mocked `fetch` for `<think>`, markdown JSON, 404 fallback, 429 rate limits, empty JSON, 5 concurrent calls |
+| 1,000-Record Scale & Extension DOM (`audit_groq_scale_ext.mjs`) | **PASS** | SQLite 1,000-row insert (1,370 ms) + read (22 ms) + LinkedIn/Naukri extractor DOM verification |
+| Frontend Build & JS Syntax (`vite build`, `node --check`) | **PASS** | `1,942` Vite modules built in `14.35s`; all backend & extension `.js` files syntax clean |
+| External Live Integrations Not Automated | **BLOCKED / NOT CONFIGURED** | Live Gmail SMTP send (no `ALIGNCV_SMTP_*` creds), WhatsApp Cloud API (`501`), Google OAuth, IMAP reply sync, live LinkedIn/Naukri DOM clicks |

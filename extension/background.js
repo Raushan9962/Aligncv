@@ -128,6 +128,28 @@ async function handleMessage(message) {
       return { ok: true };
     }
 
+    case 'ALIGNCV_SYNC_WEB_AUTH': {
+      const token = String(message.token || '').trim();
+      if (message.webAppBase && /^https?:\/\//i.test(message.webAppBase)) {
+        await chrome.storage.local.set({ webAppBase: message.webAppBase.replace(/\/+$/, '') });
+      }
+      if (!token) {
+        await setAuthState('', null);
+        return { authenticated: false };
+      }
+      const { apiBase } = await getSettings();
+      const res = await fetch(`${apiBase}/api/auth/me`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return { authenticated: false };
+      const data = await res.json();
+      if (data?.user) {
+        await setAuthState(token, data.user);
+        return { authenticated: true, user: data.user };
+      }
+      return { authenticated: false };
+    }
+
     case 'ALIGNCV_HEALTH': {
       const health = await apiFetch('/health', {}, false);
       const { token } = await getAuthState();

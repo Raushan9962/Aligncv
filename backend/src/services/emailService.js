@@ -36,31 +36,53 @@ export async function sendApplicationEmail({
     host,
     port,
     secure: port === 465,
+    connectionTimeout: Number(smtpConfig?.connectionTimeout || 15000),
+    greetingTimeout: Number(smtpConfig?.greetingTimeout || 12000),
+    socketTimeout: Number(smtpConfig?.socketTimeout || 20000),
     auth: { user, pass },
   });
 
+  const isPdf = String(attachmentFilename || '').toLowerCase().endsWith('.pdf');
   const attachments = attachmentBuffer
     ? [
         {
           filename: attachmentFilename,
           content: attachmentBuffer,
-          contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          contentType: isPdf
+            ? 'application/pdf'
+            : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         },
       ]
     : [];
 
-  const info = await transporter.sendMail({
-    from,
-    to: String(to).trim(),
-    ...(replyTo ? { replyTo: String(replyTo).trim() } : {}),
-    subject: String(subject || 'Job Application'),
-    text: String(body || ''),
-    attachments,
-  });
+  try {
+    const info = await transporter.sendMail({
+      from,
+      to: String(to).trim(),
+      ...(replyTo ? { replyTo: String(replyTo).trim() } : {}),
+      subject: String(subject || 'Job Application'),
+      text: String(body || ''),
+      attachments,
+    });
 
-  return {
-    sent: true,
-    messageId: info.messageId,
-    to: String(to).trim(),
-  };
+    return {
+      sent: true,
+      uncertain: false,
+      messageId: info.messageId || '',
+      to: String(to).trim(),
+    };
+  } catch (err) {
+    // Distinguish uncertain transport states (socket drop / timeout after DATA handoff) from deterministic rejections
+    const msg = String(err?.message || '');
+    const code = String(err?.code || '');
+    const isUncertain =
+      code === 'ETIMEDOUT' ||
+      code === 'ESOCKET' ||
+      code === 'ECONNRESET' ||
+      /timeout|timed out|socket closed/i.test(msg);
+    const wrapped = new HttpError(err?.status || 502, msg || 'SMTP send failed');
+    wrapped.uncertain = isUncertain;
+    wrapped.smtpCode = code || err?.responseCode || '';
+    throw wrapped;
+  }
 }

@@ -77,6 +77,10 @@
     smtpUser: '',
     smtpPass: '',
     lastUrl: window.location.href,
+    matchedCardsCount: 0,
+    batchRunning: false,
+    batchCancelled: false,
+    batchProgress: '',
   };
 
   const host = document.createElement('div');
@@ -131,7 +135,7 @@
       state.profileIsDemo = Boolean(res.profileState?.profileIsDemo);
       state.profileSkills = Array.isArray(res.profileState?.profile?.skills) ? res.profileState.profile.skills : [];
       if (state.authenticated && state.profileSkills.length && window.__aligncvBadgeSearchCards) {
-        window.__aligncvBadgeSearchCards(state.profileSkills);
+        state.matchedCardsCount = window.__aligncvBadgeSearchCards(state.profileSkills);
       }
     } catch {
       state.backendOk = false;
@@ -293,19 +297,26 @@
     `;
 
     if (!state.open) {
-      if (!state.job.isJobDetected) {
+      const isKnownPortal = state.job.platform && state.job.platform !== 'Career page';
+      if (!state.job.isJobDetected && !isKnownPortal) {
         shadow.innerHTML = '';
         return;
       }
-      const pillLabel = state.autoTailoring
-        ? `AlignCV AI Agent · Running…`
-        : state.autoSent
-          ? `AlignCV · Auto-Applied ✓`
-          : state.savedRecord
-            ? `AlignCV · ${state.analysis?.score ?? 0}% Match · ATS ${state.atsReview?.atsScore ?? ''}`
-            : state.analysis && !(state.analysis.matched || []).length
-              ? `AlignCV · 0 Skills Matched`
-              : `AlignCV · AI Agent for ${state.job.platform || 'Job'}`;
+      const pillLabel = !state.job.isJobDetected
+        ? state.matchedCardsCount > 0
+          ? `AlignCV · ${state.matchedCardsCount} Matched Jobs — Open one`
+          : `AlignCV · Open job on ${state.job.platform || 'portal'}`
+        : state.autoTailoring
+          ? `AlignCV AI Agent · Running…`
+          : !state.authenticated
+            ? `AlignCV · Click to Sync / Sign In`
+            : state.autoSent
+              ? `AlignCV · Auto-Applied ✓`
+              : state.savedRecord
+                ? `AlignCV · ${state.analysis?.score ?? 0}% Match · ATS ${state.atsReview?.atsScore ?? ''}`
+                : state.analysis && !(state.analysis.matched || []).length
+                  ? `AlignCV · 0 Skills Matched`
+                  : `AlignCV · AI Agent for ${state.job.platform || 'Job'}`;
       shadow.innerHTML = `
         ${styles}
         <div class="pill" id="open-btn" title="Open AlignCV ATS Resume Tailor">
@@ -393,6 +404,7 @@
           ${state.statusText ? `<div class="status ${state.statusType}">${escapeHtml(state.statusText)}</div>` : ''}
 
           ${state.authenticated ? `
+            ${!state.job.isJobDetected && state.matchedCardsCount > 0 ? `<div class="status info"><strong>${state.matchedCardsCount} matching job cards</strong> highlighted on this search page. Click/open any highlighted job to extract its full JD, recruiter contact, and tailored resume.</div>` : ''}
             <div class="row">
               <div>
                 <label class="label">Job Title</label>
@@ -410,9 +422,17 @@
             </div>
 
             <div class="actions">
-              <button class="btn btn-secondary" id="analyze-btn" ${state.loading || state.autoTailoring ? 'disabled' : ''}>Analyze Match</button>
-              <button class="btn btn-primary" id="tailor-btn" ${state.loading || state.autoTailoring ? 'disabled' : ''}>${state.loading || state.autoTailoring ? 'AI Agent Running…' : state.savedRecord ? 'Re-run AI Agent' : 'Run AI Agent (5 Steps)'}</button>
+              <button class="btn btn-secondary" id="analyze-btn" ${state.loading || state.autoTailoring || state.batchRunning ? 'disabled' : ''}>Analyze Match</button>
+              <button class="btn btn-primary" id="tailor-btn" ${state.loading || state.autoTailoring || state.batchRunning ? 'disabled' : ''}>${state.loading || state.autoTailoring ? 'AI Agent Running…' : state.savedRecord ? 'Re-run AI Agent' : 'Run AI Agent (5 Steps)'}</button>
             </div>
+            <div class="actions">
+              ${state.batchRunning ? `
+                <button class="btn btn-secondary" id="stop-batch-btn" style="flex:1;">Stop Batch (${escapeHtml(state.batchProgress || 'Running…')})</button>
+              ` : `
+                <button class="btn btn-secondary" id="batch-scan-btn" style="flex:1;" ${state.loading || state.autoTailoring ? 'disabled' : ''}>Batch Queue All Visible Jobs (w/ Contacts)</button>
+              `}
+            </div>
+            ${state.batchProgress && !state.batchRunning ? `<div class="muted">${escapeHtml(state.batchProgress)}</div>` : ''}
           ` : ''}
 
           ${state.agentTrace?.length ? `
@@ -692,6 +712,145 @@
       }
     });
 
+    shadow.getElementById('stop-batch-btn')?.addEventListener('click', () => {
+      state.batchCancelled = true;
+      state.statusText = 'Stopping batch scan after current job…';
+      state.statusType = 'info';
+      render();
+    });
+
+    shadow.getElementById('batch-scan-btn')?.addEventListener('click', async () => {
+      if (state.batchRunning) return;
+      state.batchRunning = true;
+      state.batchCancelled = false;
+      state.batchProgress = 'Loading job list…';
+      state.statusText = 'Scrolling list & reading all visible jobs + company contacts…';
+      state.statusType = 'info';
+      render();
+
+      const cards = window.__aligncvListVisibleCards ? await window.__aligncvListVisibleCards(30, true) : [];
+      if (!cards.length) {
+        state.batchRunning = false;
+        state.statusText = 'No job list cards detected on this view. Use Run AI Agent for this single job.';
+        state.statusType = 'err';
+        render();
+        return;
+      }
+
+      let scanned = 0;
+      let queued = 0;
+      let contactsFound = 0;
+      let blockedCount = 0;
+      const seenKeys = new Set();
+
+      try {
+        for (const card of cards) {
+          if (state.batchCancelled) break;
+          scanned += 1;
+          state.batchProgress = `${scanned}/${cards.length} scanned · ${queued} queued`;
+          render();
+
+          let jobPayload = {
+            title: card.title,
+            company: card.company,
+            jdText: card.snippet,
+            url: card.url,
+            platform: state.job.platform || 'Career page',
+            recipientEmail: '',
+            recipientPhone: '',
+            recruiterName: '',
+            companyInfo: '',
+            companyWebsite: '',
+          };
+
+          if ((state.job.platform || '') === 'LinkedIn') {
+            const cardEl = document.querySelector(`[data-aligncv-card-idx="${card.idx}"]`);
+            const clickEl =
+              cardEl?.querySelector('a.job-card-list__title--link, a.job-card-container__link, a[href*="/jobs/view"], a') ||
+              cardEl;
+            if (clickEl?.click) {
+              const prevJd = window.__aligncvExtractJob?.()?.jdText || '';
+              const prevUrl = window.location.href;
+              cardEl.scrollIntoView({ block: 'nearest' });
+              clickEl.click();
+              for (let w = 0; w < 12; w += 1) {
+                await new Promise((r) => setTimeout(r, 200));
+                const next = window.__aligncvExtractJob?.();
+                if (next?.jdText && (next.jdText !== prevJd || window.location.href !== prevUrl || next.title === card.title)) {
+                  jobPayload = { ...jobPayload, ...next };
+                  break;
+                }
+              }
+            }
+          } else if (
+            card.url &&
+            card.url !== window.location.href &&
+            card.url.startsWith(window.location.origin) &&
+            window.__aligncvExtractFromHtml
+          ) {
+            // Same-origin listing fetch on Naukri/Indeed/Foundit/Internshala after explicit user click
+            try {
+              const resp = await fetch(card.url, { credentials: 'include' });
+              if (resp.ok) {
+                const html = await resp.text();
+                const parsed = window.__aligncvExtractFromHtml(html, card.url);
+                if (!parsed) {
+                  blockedCount += 1;
+                } else if (parsed.jdText) {
+                  jobPayload = {
+                    ...jobPayload,
+                    title: parsed.title || jobPayload.title,
+                    company: parsed.company || jobPayload.company,
+                    jdText: parsed.jdText,
+                    recipientEmail: parsed.recipientEmail || '',
+                    recipientPhone: parsed.recipientPhone || '',
+                  };
+                }
+              }
+              await new Promise((r) => setTimeout(r, 280));
+            } catch {
+              /* fall back to card snippet */
+            }
+          }
+
+          const dedupKey = `${jobPayload.url}::${jobPayload.title}::${jobPayload.company}`.toLowerCase();
+          if (seenKeys.has(dedupKey) || (jobPayload.jdText || '').trim().length < 25) continue;
+          seenKeys.add(dedupKey);
+
+          try {
+            const res = await sendBg({
+              type: 'ALIGNCV_RUN_AGENT',
+              jdText: jobPayload.jdText,
+              title: jobPayload.title,
+              company: jobPayload.company,
+              jobUrl: jobPayload.url,
+              platform: jobPayload.platform,
+              recipientEmail: jobPayload.recipientEmail,
+              recipientPhone: jobPayload.recipientPhone,
+              recruiterName: jobPayload.recruiterName,
+              companyInfo: jobPayload.companyInfo,
+              companyWebsite: jobPayload.companyWebsite,
+              requireMatch: true,
+              autoSend: false,
+            });
+            if (!res.skippedNoMatch) {
+              queued += 1;
+              if (res.emailDraft?.to || res.emailDraft?.phone) contactsFound += 1;
+            }
+          } catch {
+            /* skip individual card errors cleanly */
+          }
+        }
+        state.batchProgress = `Done: scanned ${scanned} jobs, queued ${queued} matches (${contactsFound} w/ email or phone)${blockedCount ? ` · ${blockedCount} skipped (verification/login)` : ''} in Outreach Hub.`;
+        state.statusText = state.batchProgress;
+        state.statusType = queued > 0 ? 'ok' : 'info';
+      } finally {
+        state.batchRunning = false;
+        state.batchCancelled = false;
+        render();
+      }
+    });
+
     shadow.getElementById('download-docx-btn')?.addEventListener('click', async () => {
       if (!state.savedRecord?.id) return;
       state.loading = true;
@@ -900,17 +1059,18 @@
     const prevKey = jobKeyOf(state.job);
     const prevUrl = state.lastUrl;
     const currentUrl = window.location.href;
-    if (currentUrl !== prevUrl) {
+    const urlChanged = currentUrl !== prevUrl;
+    if (urlChanged) {
       state.lastUrl = currentUrl;
       state.dismissed = false;
     }
-    if (!state.open) {
+    if (!state.open || urlChanged || !state.job.jdText) {
       refreshJobFromPage();
       if (state.authenticated && state.profileSkills?.length && window.__aligncvBadgeSearchCards) {
-        window.__aligncvBadgeSearchCards(state.profileSkills);
+        state.matchedCardsCount = window.__aligncvBadgeSearchCards(state.profileSkills);
       }
       const newKey = jobKeyOf(state.job);
-      if (state.job.isJobDetected !== prevDetected || newKey !== prevKey) {
+      if (urlChanged || state.job.isJobDetected !== prevDetected || newKey !== prevKey) {
         render();
         if (state.job.isJobDetected) void maybeAutoTailor();
       }
@@ -921,4 +1081,16 @@
   render();
   if (state.job.isJobDetected) void maybeAutoTailor();
   window.setInterval(syncWatcher, 1400);
+
+  let domTimer = null;
+  const observer = new MutationObserver(() => {
+    if (domTimer) return;
+    domTimer = window.setTimeout(() => {
+      domTimer = null;
+      syncWatcher();
+    }, 550);
+  });
+  if (document.body) {
+    observer.observe(document.body, { childList: true, subtree: true });
+  }
 })();

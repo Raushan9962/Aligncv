@@ -1,25 +1,27 @@
-# AlignCV — Frontend Website Test Report (`FRONTEND_TEST_REPORT.md`)
+# AlignCV — Frontend Test Report
 
-**Test Tooling:** Headless Microsoft Edge (`Edg/159.0.4402.72`) driven via Chrome DevTools Protocol (CDP) against live Vite dev server (`127.0.0.1:<port>`) + isolated Express/SQLite backend (`audit_browser_e2e.mjs`), plus Vite production build (`npm run build`).  
-**Latest Post-Fix Run:** **10/10 Browser Tests PASSED** · `initialLoadMs: 3765ms` · `consoleErrors: 0` · `pageExceptions: 0` · `unexpectedHttpErrors: 0`.
+## 1. Production Bundle Verification
 
-| Test ID | Page / Scope | Description | Expected | Actual (Latest Run) | Status | Bug Found & Fix |
-|---|---|---|---|---|---|---|
-| **UI-01** | `AuthPage` | Load landing auth screen, switch tabs, test `<6` char password validation | Renders form & shows `"at least 6 characters"` error (`422`) | Initially failed `403 Origin not allowed by CORS` -> after fix rendered error cleanly (`550ms`) | **PASS** | Fixed Express CORS regex in `app.js` + added SVG favicon to eliminate `/favicon.ico` `404` |
-| **UI-02** | `AuthPage` → `ProfilePage` | Register `Raushan UI` and verify new account routes to Master Profile | Creates token & lands on `Master profile` | Redirected cleanly with empty-profile onboarding toast (`1232ms`) | **PASS** | None |
-| **UI-03** | `ProfilePage` | Fill fields, `+ Add project`, verify `Remove project` deletes entry, reload (`F5`) | Edits persist in SQLite across full reload; remove deletes extra items | Persisted `Full Stack Developer`; Remove buttons added & verified (`3615ms`) | **PASS** | **Bug:** Zero Remove buttons for Experience/Education/Projects -> **Fixed & Retested PASS** |
-| **UI-04** | `OverviewPage` & Navigation | Navigate to Overview, verify KPIs, test Browser `Back` and `Forward` | Back returns to `Master profile`, Forward returns to `Overview` | Failed initially (`pushState`/`popstate` missing) -> after fix both Back & Forward work (`1480ms`) | **PASS** | **Bug:** Browser Back/Forward didn't switch views -> **Fixed in `App.jsx` & Retested PASS** |
-| **UI-05** | `Builder` (Steps 1–4) & `EmailOutreachCard` | Step 1 → Step 2 tabs (`Paste text`, `Job link`, `Upload file`) → Analyze → Step 3 → Step 4 A4 Preview + `WhatsApp`/`SMS`/`Email` tabs + `Queue in Outreach Hub` + `Save version` | All tabs switch, score donut renders, A4 sheet updates live, queues & saves cleanly | All 4 steps + tabs + Outreach queueing passed (`5460ms`) | **PASS** | None |
-| **UI-06** | `HistoryPage` | Navigate to `My resumes`, verify saved resume card, test search query filtering | Lists `Vertex Systems` card; filters to `"No matching versions"` on non-match | Rendered & filtered accurately (`753ms`) | **PASS** | None |
-| **UI-07** | `AgentPage` | Navigate to `AI Agent`, inspect active engine badge & LLM Provider dropdown (`Groq`) | Dropdown includes `groq` option & renders Agent form/activity log | Rendered cleanly (`681ms`) | **PASS** | Added `Groq (Fast LLM)` & API key input |
-| **UI-08** | `OutreachPage` | View KPIs, switch `Interview Email` / `WhatsApp & SMS` / `Follow-up Email` tabs, open/cancel `Add Recruiter`, click `Send All Emails` without SMTP | Tabs render editable fields; `Add Recruiter` toggles; `Send All Emails` prompts SMTP form gracefully | Passed cleanly without crash (`2448ms`) | **PASS** | **Fix:** Aligned retry logic with `'failed'` status |
-| **UI-09** | Mobile (`390×844`) & Tablet (`768×1024`) | Check horizontal overflow (`scrollWidth <= innerWidth`), open & close mobile drawer | Zero horizontal overflow; `Open navigation` opens drawer & `Close navigation` closes it | Passed on both viewports (`1100ms`) | **PASS** | None |
-| **UI-10** | Logout & Auth Guard | Click `Log out` button in Sidebar | Clears token & returns to `AuthPage` | Returned to `AuthPage` (`928ms`) | **PASS** | None |
+- Command: `cd aligncv/frontend && npm run build`
+- Result: **PASS** — Vite v6.4.6 transformed **1,942 modules** cleanly in **20.24s** with 0 errors.
 
-### Vite Production Bundle Verification
-- `npm run build` in `frontend/`: `1942 modules transformed`, built `dist/` in `21.02s` (`exit code 0`).
+## 2. Real Headless Browser E2E Verification (Microsoft Edge CDP)
 
-### Unimplemented Pages Requested in Audit Checklist
-- Standalone **Forgot / Reset Password** page: **NOT IMPLEMENTED**.
-- Standalone **Job Search / Recommendations Feed** page inside web app (discovery relies on browser extension on portals): **NOT IMPLEMENTED**.
-- Standalone **Settings** page: **MERGED into `AgentPage`**.
+Executed `node .../audit_browser_e2e.mjs` against a live Vite dev server proxying to an isolated Express + SQLite backend (`initialLoadMs: 4137ms`).
+
+| Test ID | Scope Tested | Result | Timing |
+| :--- | :--- | :--- | :--- |
+| `UI-01` | `AuthPage` login/register/forgot-password toggle & min password validation | `PASS` | 996 ms |
+| `UI-02` | Account registration -> workspace bootstrap -> redirects to Master Profile | `PASS` | 1,231 ms |
+| `UI-03` | `ProfilePage` edits, F5 reload persistence, item add/remove & `Account, sessions & deletion` visibility | `PASS` | 3,938 ms |
+| `UI-04` | `OverviewPage` dashboard KPIs (`Selected sources`, `Discovered jobs`, `Interviews & follow-ups`) + Browser Back/Forward | `PASS` | 1,602 ms |
+| `UI-05` | 4-step Resume Wizard (`JobStep`, `AnalysisStep`, `ReviewStep`, `Download PDF`, `Download DOCX`, `EmailOutreachCard`, `Save version`) | `PASS` | 5,456 ms |
+| `UI-06` | `HistoryPage` saved resume listing & search filter empty state | `PASS` | 763 ms |
+| `UI-07` | `AgentPage` hides platform API keys/provider overrides from end users, shows `Auto-Pilot & Outreach Email Settings`, `Source Selection`, and `Audit Events Trail` | `PASS` | 768 ms |
+| `UI-08` | `OutreachPage` tabs (`Interview Email`, `WhatsApp & SMS`, `Follow-up & Outcome`), `Select Ready` + `Approve Selected`, `Send All Emails` validation | `PASS` | 3,145 ms |
+| `UI-09` | Responsive layout checks at Mobile (`390x844`) & Tablet (`768x1024`), zero horizontal overflow & mobile sidebar drawer | `PASS` | 1,139 ms |
+| `UI-10` | Logout clears session & restores `AuthPage` | `PASS` | 930 ms |
+
+- **Browser Console Errors**: `0`
+- **Uncaught Page Exceptions**: `0`
+- **Unexpected HTTP Failures**: `0`

@@ -4,6 +4,7 @@ import {
   analyzeJd,
   deleteResume,
   exportResumeDocx,
+  exportResumePdf,
   getResume,
   listResumes,
   parseResume,
@@ -26,6 +27,7 @@ router.get('/resumes/:id', requireAuth, getResume);
 router.patch('/resumes/:id/status', requireAuth, updateResumeStatus);
 router.delete('/resumes/:id', requireAuth, deleteResume);
 router.get('/resumes/:id/export.docx', requireAuth, exportResumeDocx);
+router.get('/resumes/:id/export.pdf', requireAuth, exportResumePdf);
 
 router.post('/email/draft', requireAuth, draftApplicationEmail);
 router.post('/email/send', requireAuth, sendEmailWithResume);

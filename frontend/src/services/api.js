@@ -50,6 +50,29 @@ export const api = {
   }),
   me: () => request('/auth/me'),
   logout: () => request('/auth/logout', { method: 'POST' }),
+  verifyEmail: (token) => request('/auth/verify-email', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token }),
+  }),
+  resendVerification: () => request('/auth/resend-verification', { method: 'POST' }),
+  forgotPassword: (email) => request('/auth/forgot-password', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email }),
+  }),
+  resetPassword: (token, newPassword) => request('/auth/reset-password', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token, newPassword }),
+  }),
+  listSessions: () => request('/auth/sessions'),
+  revokeSession: (prefix) => request(`/auth/sessions/${encodeURIComponent(prefix)}`, { method: 'DELETE' }),
+  deleteAccount: (password) => request('/auth/account', {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password }),
+  }),
   getProfile: () => request('/profile'),
   saveProfile: (profile, profileIsDemo = false) => request('/profile', {
     method: 'PUT',
@@ -84,6 +107,18 @@ export const api = {
     body: JSON.stringify({ applicationStatus }),
   }),
   downloadDocx: (id) => request(`/resumes/${encodeURIComponent(id)}/export.docx`),
+  downloadPdf: (id) => request(`/resumes/${encodeURIComponent(id)}/export.pdf`),
+  listCustomResumes: () => request('/custom-resumes'),
+  uploadCustomResume: (file, label = '', makeDefault = true) => {
+    const body = new FormData();
+    body.append('file', file);
+    if (label) body.append('label', label);
+    body.append('makeDefault', String(makeDefault));
+    return request('/custom-resumes', { method: 'POST', body });
+  },
+  setDefaultCustomResume: (id) => request(`/custom-resumes/${encodeURIComponent(id)}/default`, { method: 'PATCH' }),
+  downloadCustomResume: (id) => requestBlob(`/custom-resumes/${encodeURIComponent(id)}/download`),
+  deleteCustomResume: (id) => request(`/custom-resumes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   draftEmail: (payload) => request('/email/draft', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -101,6 +136,37 @@ export const api = {
     body: JSON.stringify(payload),
   }),
   getAgentRuns: () => request('/agent/runs'),
+  cancelAgentRun: (id) => request(`/agent/runs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
+  getSources: () => request('/sources'),
+  saveSources: (payload) => request('/sources', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }),
+  listJobs: (params = {}) => {
+    const sp = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== '' && v !== false) sp.set(k, String(v));
+    });
+    const qs = sp.toString();
+    return request(`/jobs${qs ? `?${qs}` : ''}`);
+  },
+  markJobExpired: (id, isExpired = true) => request(`/jobs/${encodeURIComponent(id)}/expire`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ isExpired }),
+  }),
+  queueJob: (id) => request(`/jobs/${encodeURIComponent(id)}/queue`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  }),
+  listAuditEvents: (limit = 50) => request(`/audit/events?limit=${encodeURIComponent(limit)}`),
+  discoverAgentJobs: (payload) => request('/agent/discover', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload || {}),
+  }),
   runAgent: (payload) => request('/agent/run', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -112,6 +178,13 @@ export const api = {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   }),
+  approveOutreachBatch: (ids, approved = true) => request('/outreach/approve', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids, approved }),
+  }),
+  cancelOutreachBatch: (batchId) => request(`/outreach/batches/${encodeURIComponent(batchId)}/cancel`, { method: 'POST' }),
+  getSendAttempts: () => request('/outreach/attempts'),
   updateOutreach: (id, payload) => request(`/outreach/${id}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },

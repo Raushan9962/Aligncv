@@ -1,37 +1,94 @@
 import {
+  cancelAgentRunForUser,
   getAgentSettingsRaw,
   listAgentRuns,
   sanitizeAgentSettings,
   upsertAgentSettings,
 } from '../models/agentModel.js';
 import { getProfileByUserId } from '../models/profileModel.js';
+import { recordAuditEvent } from '../models/sourceJobModel.js';
 import { executeCareerAgent } from '../services/agentService.js';
+import { discoverAndQueueJobs } from '../services/discoveryService.js';
 import { MAX_TEXT_CHARS } from '../services/fileService.js';
-import { resolveActiveProvider } from '../services/llmService.js';
+import { resolveActiveProviderVerified } from '../services/llmService.js';
 
-export function getAgentSettings(req, res) {
-  const raw = getAgentSettingsRaw(req.user.id);
-  const resolved = resolveActiveProvider(raw);
-  res.json({
-    settings: sanitizeAgentSettings(raw),
-    activeProvider: resolved.provider,
-    activeModel: resolved.model || null,
-  });
+export async function getAgentSettings(req, res, next) {
+  try {
+    const raw = getAgentSettingsRaw(req.user.id);
+    const resolved = await resolveActiveProviderVerified(raw);
+    res.json({
+      settings: sanitizeAgentSettings(raw),
+      activeProvider: resolved.provider,
+      activeModel: resolved.model || null,
+    });
+  } catch (error) {
+    next(error);
+  }
 }
 
-export function saveAgentSettings(req, res) {
-  const updated = upsertAgentSettings(req.user.id, req.body || {});
-  const resolved = resolveActiveProvider(updated);
-  res.json({
-    settings: sanitizeAgentSettings(updated),
-    activeProvider: resolved.provider,
-    activeModel: resolved.model || null,
-  });
+export async function saveAgentSettings(req, res, next) {
+  try {
+    const updated = upsertAgentSettings(req.user.id, req.body || {});
+    const resolved = await resolveActiveProviderVerified(updated);
+    recordAuditEvent(req.user.id, {
+      eventType: 'agent_settings_updated',
+      summary: `Updated AI Agent settings (provider=${updated.provider}, autoPilot=${updated.autoPilot})`,
+    });
+    res.json({
+      settings: sanitizeAgentSettings(updated),
+      activeProvider: resolved.provider,
+      activeModel: resolved.model || null,
+    });
+  } catch (error) {
+    next(error);
+  }
 }
 
 export function getAgentRuns(req, res) {
   const limit = Math.max(1, Math.min(50, Number(req.query?.limit || 25)));
   res.json({ runs: listAgentRuns(req.user.id, limit) });
+}
+
+export function cancelAgentRun(req, res) {
+  const ok = cancelAgentRunForUser(req.params.id, req.user.id);
+  if (!ok) {
+    res.status(404).json({ detail: 'Agent run not found' });
+    return;
+  }
+  recordAuditEvent(req.user.id, {
+    eventType: 'agent_run_cancelled',
+    entityType: 'agent_run',
+    entityId: req.params.id,
+    summary: 'Agent run cancelled by user',
+  });
+  res.json({ cancelled: true });
+}
+
+export async function discoverJobsForAgent(req, res, next) {
+  try {
+    const storedProfile = getProfileByUserId(req.user.id);
+    const profile =
+      req.body?.profile && typeof req.body.profile === 'object' && !Array.isArray(req.body.profile)
+        ? req.body.profile
+        : storedProfile?.profile;
+
+    if (!profile || typeof profile !== 'object') {
+      res.status(422).json({ detail: 'Save your Master Profile first before discovering matching jobs.' });
+      return;
+    }
+
+    const result = await discoverAndQueueJobs({
+      userId: req.user.id,
+      profile,
+      query: String(req.body?.query || '').slice(0, 200),
+      filters: req.body?.filters && typeof req.body.filters === 'object' ? req.body.filters : {},
+      maxJobs: Number(req.body?.maxJobs || 4),
+      queueToOutreach: req.body?.queueToOutreach !== undefined ? Boolean(req.body.queueToOutreach) : true,
+    });
+    res.json(result);
+  } catch (error) {
+    next(error);
+  }
 }
 
 export async function runAgent(req, res, next) {
@@ -69,6 +126,7 @@ export async function runAgent(req, res, next) {
       forceCreate: Boolean(req.body?.forceCreate),
       autoSendOverride: req.body?.autoSend !== undefined ? Boolean(req.body.autoSend) : null,
       skipEnrichment: Boolean(req.body?.skipEnrichment),
+      runId: String(req.body?.runId || '').slice(0, 100),
     });
 
     res.json(result);

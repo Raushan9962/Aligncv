@@ -23,6 +23,15 @@ export function resolveDbPath() {
     : path.resolve(BACKEND_DIR, configured);
 }
 
+function ensureColumns(db, table, definitions) {
+  const existing = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
+  for (const [colName, colDef] of definitions) {
+    if (!existing.has(colName)) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${colName} ${colDef}`);
+    }
+  }
+}
+
 export function getDb() {
   const targetPath = resolveDbPath();
   if (dbInstance && dbInstancePath === targetPath) {
@@ -50,6 +59,10 @@ export function getDb() {
       name TEXT NOT NULL,
       email TEXT UNIQUE NOT NULL,
       password_hash TEXT NOT NULL,
+      email_verified INTEGER NOT NULL DEFAULT 0,
+      verification_token TEXT NOT NULL DEFAULT '',
+      reset_token TEXT NOT NULL DEFAULT '',
+      reset_expires_at TEXT,
       created_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS sessions (
@@ -98,11 +111,45 @@ export function getDb() {
       platform TEXT NOT NULL DEFAULT '',
       provider_used TEXT NOT NULL DEFAULT 'local-rules',
       status TEXT NOT NULL DEFAULT 'completed',
+      cancelled INTEGER NOT NULL DEFAULT 0,
       email_sent INTEGER NOT NULL DEFAULT 0,
       match_score INTEGER NOT NULL DEFAULT 0,
       ats_score INTEGER NOT NULL DEFAULT 0,
       trace_json TEXT NOT NULL,
       created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS user_sources (
+      user_id TEXT PRIMARY KEY,
+      sources_json TEXT NOT NULL,
+      greenhouse_boards_json TEXT NOT NULL DEFAULT '[]',
+      lever_sites_json TEXT NOT NULL DEFAULT '[]',
+      ashby_boards_json TEXT NOT NULL DEFAULT '[]',
+      match_weights_json TEXT NOT NULL DEFAULT '{"skills":70,"role":20,"location":10}',
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS jobs (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      source TEXT NOT NULL,
+      external_id TEXT NOT NULL DEFAULT '',
+      job_url TEXT NOT NULL,
+      application_url TEXT NOT NULL DEFAULT '',
+      title TEXT NOT NULL,
+      company TEXT NOT NULL DEFAULT '',
+      location TEXT NOT NULL DEFAULT '',
+      salary TEXT NOT NULL DEFAULT '',
+      employment_type TEXT NOT NULL DEFAULT '',
+      experience_req TEXT NOT NULL DEFAULT '',
+      jd_text TEXT NOT NULL,
+      skills_json TEXT NOT NULL DEFAULT '[]',
+      match_score INTEGER NOT NULL DEFAULT 0,
+      match_explanation TEXT NOT NULL DEFAULT '',
+      unknown_fields_json TEXT NOT NULL DEFAULT '[]',
+      published_at TEXT,
+      discovered_at TEXT NOT NULL,
+      is_expired INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'discovered',
+      updated_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS outreach_items (
       id TEXT PRIMARY KEY,
@@ -116,6 +163,10 @@ export function getDb() {
       recipient_email TEXT NOT NULL DEFAULT '',
       recipient_phone TEXT NOT NULL DEFAULT '',
       company_website TEXT NOT NULL DEFAULT '',
+      contact_type TEXT NOT NULL DEFAULT 'manual',
+      contact_source_url TEXT NOT NULL DEFAULT '',
+      contact_discovered_at TEXT,
+      verification_status TEXT NOT NULL DEFAULT 'unverified',
       match_score INTEGER NOT NULL DEFAULT 0,
       ats_score INTEGER NOT NULL DEFAULT 0,
       email_subject TEXT NOT NULL DEFAULT '',
@@ -124,23 +175,98 @@ export function getDb() {
       sms_message TEXT NOT NULL DEFAULT '',
       follow_up_subject TEXT NOT NULL DEFAULT '',
       follow_up_body TEXT NOT NULL DEFAULT '',
+      approved INTEGER NOT NULL DEFAULT 0,
+      attachment_format TEXT NOT NULL DEFAULT 'docx',
+      custom_resume_id TEXT NOT NULL DEFAULT '',
+      whatsapp_consent INTEGER NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'pending_review',
       last_error TEXT NOT NULL DEFAULT '',
       sent_at TEXT,
       follow_up_at TEXT,
       responded_at TEXT,
+      interview_at TEXT,
+      interview_notes TEXT NOT NULL DEFAULT '',
+      reply_snippet TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS send_batches (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'running',
+      total_count INTEGER NOT NULL DEFAULT 0,
+      sent_count INTEGER NOT NULL DEFAULT 0,
+      failed_count INTEGER NOT NULL DEFAULT 0,
+      uncertain_count INTEGER NOT NULL DEFAULT 0,
+      skipped_count INTEGER NOT NULL DEFAULT 0,
+      cancelled INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS send_attempts (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      outreach_id TEXT NOT NULL,
+      batch_id TEXT NOT NULL DEFAULT '',
+      idempotency_key TEXT NOT NULL UNIQUE,
+      recipient_email TEXT NOT NULL,
+      attachment_format TEXT NOT NULL DEFAULT 'docx',
+      status TEXT NOT NULL,
+      provider_message_id TEXT NOT NULL DEFAULT '',
+      error_detail TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS custom_resumes (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      label TEXT NOT NULL,
+      file_name TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      file_size INTEGER NOT NULL,
+      format TEXT NOT NULL,
+      content_blob BLOB NOT NULL,
+      extracted_text TEXT NOT NULL DEFAULT '',
+      is_default INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS audit_events (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      event_type TEXT NOT NULL,
+      entity_type TEXT NOT NULL DEFAULT '',
+      entity_id TEXT NOT NULL DEFAULT '',
+      summary TEXT NOT NULL,
+      meta_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL
+    );
   `);
-  const cols = db.prepare('PRAGMA table_info(resumes)').all();
-  if (!cols.some((col) => col.name === 'user_id')) {
-    db.exec('ALTER TABLE resumes ADD COLUMN user_id TEXT');
-  }
-  const agentCols = db.prepare('PRAGMA table_info(agent_settings)').all();
-  if (!agentCols.some((col) => col.name === 'groq_api_key')) {
-    db.exec("ALTER TABLE agent_settings ADD COLUMN groq_api_key TEXT NOT NULL DEFAULT ''");
-  }
+  ensureColumns(db, 'users', [
+    ['email_verified', 'INTEGER NOT NULL DEFAULT 0'],
+    ['verification_token', "TEXT NOT NULL DEFAULT ''"],
+    ['reset_token', "TEXT NOT NULL DEFAULT ''"],
+    ['reset_expires_at', 'TEXT'],
+  ]);
+  ensureColumns(db, 'resumes', [['user_id', 'TEXT']]);
+  ensureColumns(db, 'agent_settings', [['groq_api_key', "TEXT NOT NULL DEFAULT ''"]]);
+  ensureColumns(db, 'agent_runs', [['cancelled', 'INTEGER NOT NULL DEFAULT 0']]);
+  ensureColumns(db, 'outreach_items', [
+    ['company_website', "TEXT NOT NULL DEFAULT ''"],
+    ['contact_type', "TEXT NOT NULL DEFAULT 'manual'"],
+    ['contact_source_url', "TEXT NOT NULL DEFAULT ''"],
+    ['contact_discovered_at', 'TEXT'],
+    ['verification_status', "TEXT NOT NULL DEFAULT 'unverified'"],
+    ['follow_up_subject', "TEXT NOT NULL DEFAULT ''"],
+    ['follow_up_body', "TEXT NOT NULL DEFAULT ''"],
+    ['approved', 'INTEGER NOT NULL DEFAULT 0'],
+    ['attachment_format', "TEXT NOT NULL DEFAULT 'docx'"],
+    ['custom_resume_id', "TEXT NOT NULL DEFAULT ''"],
+    ['whatsapp_consent', 'INTEGER NOT NULL DEFAULT 0'],
+    ['responded_at', 'TEXT'],
+    ['interview_at', 'TEXT'],
+    ['interview_notes', "TEXT NOT NULL DEFAULT ''"],
+    ['reply_snippet', "TEXT NOT NULL DEFAULT ''"],
+  ]);
   dbInstance = db;
   dbInstancePath = targetPath;
   return db;

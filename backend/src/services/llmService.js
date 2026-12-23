@@ -19,13 +19,13 @@ function stripJsonFences(raw = '') {
 
 export function resolveActiveProvider(settings = {}) {
   const pref = settings.provider || 'auto';
-  const geminiKey = settings.geminiApiKey || process.env.GEMINI_API_KEY || '';
-  const groqKey = settings.groqApiKey || process.env.GROQ_API_KEY || '';
-  const openaiKey = settings.openaiApiKey || process.env.OPENAI_API_KEY || '';
+  const geminiKey = process.env.GEMINI_API_KEY || settings.geminiApiKey || '';
+  const groqKey = process.env.GROQ_API_KEY || settings.groqApiKey || '';
+  const openaiKey = process.env.OPENAI_API_KEY || settings.openaiApiKey || '';
 
-  const geminiModel = settings.model || process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-  const groqModel = settings.model || process.env.GROQ_MODEL || 'openai/gpt-oss-120b';
-  const openaiModel = settings.model || process.env.OPENAI_MODEL || 'gpt-4o-mini';
+  const geminiModel = process.env.GEMINI_MODEL || settings.model || 'gemini-2.5-flash';
+  const groqModel = process.env.GROQ_MODEL || settings.model || 'openai/gpt-oss-120b';
+  const openaiModel = process.env.OPENAI_MODEL || settings.model || 'gpt-4o-mini';
 
   if (pref === 'local') return { provider: 'local', apiKey: '', model: '' };
   if (pref === 'gemini') {
@@ -91,6 +91,38 @@ async function callOpenAiCompatibleJson({ endpoint, providerLabel, apiKey, model
   }
   const text = body?.choices?.[0]?.message?.content || '';
   return JSON.parse(stripJsonFences(text));
+}
+
+const groqModelCache = new Map();
+
+export async function resolveActiveProviderVerified(settings = {}) {
+  const resolved = resolveActiveProvider(settings);
+  if (resolved.provider !== 'groq' || !resolved.apiKey) return resolved;
+
+  const cacheKey = `${resolved.apiKey.slice(-8)}::${resolved.model}`;
+  const cached = groqModelCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { ...resolved, model: cached.model };
+  }
+
+  try {
+    const res = await fetch('https://api.groq.com/openai/v1/models', {
+      headers: { Authorization: `Bearer ${resolved.apiKey}` },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (res.ok) {
+      const body = await res.json().catch(() => ({}));
+      const available = new Set((body?.data || []).map((m) => m.id).filter(Boolean));
+      const best = available.has(resolved.model)
+        ? resolved.model
+        : GROQ_FALLBACK_MODELS.find((m) => available.has(m)) || resolved.model;
+      groqModelCache.set(cacheKey, { model: best, expiresAt: Date.now() + 15 * 60 * 1000 });
+      return { ...resolved, model: best };
+    }
+  } catch {
+    /* keep resolved fallback */
+  }
+  return resolved;
 }
 
 export async function generateStructuredJson({ settings, systemPrompt, userPrompt }) {

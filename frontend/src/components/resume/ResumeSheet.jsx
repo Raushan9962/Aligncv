@@ -10,9 +10,11 @@ export default function ResumeSheet({ profile, tailored, includeSummary = true }
         <h1 className="resume-sheet-name">{personal.name || 'Your Name'}</h1>
         {personal.role && <div className="resume-sheet-role">{personal.role}</div>}
         <div className="resume-sheet-contact">
-          {[personal.email, personal.phone, personal.location, personal.linkedin].filter(Boolean).map((item, index) => (
-            <span key={`${item}-${index}`}>{item}</span>
-          ))}
+          {[personal.email, personal.phone, personal.location, personal.linkedin, personal.github, personal.portfolio]
+            .filter(Boolean)
+            .map((item, index) => (
+              <span key={`${item}-${index}`}>{item}</span>
+            ))}
         </div>
       </header>
 
@@ -62,7 +64,12 @@ export default function ResumeSheet({ profile, tailored, includeSummary = true }
           <h3>Selected Projects</h3>
           {projects.map((item, index) => (
             <div className="resume-project" key={`${item.name}-${index}`}>
-              <strong>{item.name}</strong>
+              <div className="resume-entry-head">
+                <strong>{item.name}</strong>
+                {(item.stack || item.technologies) && (
+                  <span className="resume-entry-date">{item.stack || item.technologies}</span>
+                )}
+              </div>
               <p>{item.description}</p>
             </div>
           ))}
@@ -76,7 +83,7 @@ export default function ResumeSheet({ profile, tailored, includeSummary = true }
             <div className="resume-entry" key={`${item.school}-${index}`}>
               <div className="resume-entry-head">
                 <span className="resume-entry-role">{item.degree}</span>
-                <span className="resume-entry-date">{item.dates}</span>
+                <span className="resume-entry-date">{item.dates || item.year}</span>
               </div>
               <div className="resume-entry-org">{item.school}</div>
             </div>

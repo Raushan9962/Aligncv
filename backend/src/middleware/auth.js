@@ -28,6 +28,7 @@ export function requireAuth(req, res, next) {
     id: row.id,
     name: row.name,
     email: row.email,
+    emailVerified: Boolean(row.email_verified),
     createdAt: row.created_at,
   };
   req.authToken = token;

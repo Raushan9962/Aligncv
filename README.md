@@ -1,65 +1,82 @@
-# AlignCV — React + Tailwind + Express.js
+# AlignCV — Agentic AI Job Assistant
 
-A responsive resume-builder MVP. The frontend is Vite + React + Tailwind; the API is Express.js (Node.js); SQLite (`node:sqlite`) stores user accounts, master profiles, and saved resume/application records.
+AlignCV is a multi-user Agentic AI job discovery, fact-safe ATS resume tailoring, verified contact provenance, and interview outreach platform.
 
-## Project structure
+## Architecture
 
-- `frontend/` — Vite + React + Tailwind web app (`npm run dev`, `npm run build`)
-- `backend/` — Express.js + SQLite API (`npm start`, `npm run dev`)
-- `extension/` — Chrome/Edge Manifest V3 extension for LinkedIn, Naukri & Indeed
+- **Frontend (`frontend/`)**: React 18 + Vite 6 + Tailwind CSS workspace (`Overview`, `AI Agent`, `Outreach Hub`, `Create Resume`, `My Resumes`, `Master Profile`, and Account/Security settings).
+- **Backend (`backend/`)**: Express.js (`^4.21.2`) + Node.js (`v22.5+` built-in `node:sqlite` WAL database) API with Multer/Mammoth/PDF.js parsing, pure-JS A4 PDF & DOCX export, Groq/Gemini/OpenAI multi-model JSON orchestration, Nodemailer SMTP delivery, and prompt-injection guards.
+- **Browser Extension (`extension/`)**: Chrome/Edge Manifest V3 extension supporting job extraction and agent sync across LinkedIn, Naukri, Indeed, and company career pages.
 
-## Run the full app locally
+## Project Structure
 
-Requirements: Node.js 22.5+ (for built-in `node:sqlite`).
+- `frontend/` — Vite + React + Tailwind web application (`npm run dev`, `npm run build`)
+- `backend/` — Express.js + `node:sqlite` API (`npm start`, `npm run dev`)
+- `extension/` — Chrome/Edge Manifest V3 extension (`manifest.json`, `content.js`, `extractor.js`, `background.js`, `popup.html`, `popup.js`)
 
-Run the backend and frontend in separate terminals:
+## Environment Variables (`backend/.env`)
+
+See `backend/.env.example`:
+
+- `PORT` (default `8000`) & `HOST` (default `127.0.0.1`)
+- `ALIGNCV_DB_PATH` (default `./data/aligncv.sqlite3`)
+- `GROQ_API_KEY`, `GROQ_MODEL`, `GEMINI_API_KEY`, `OPENAI_API_KEY`
+- `ALIGNCV_SMTP_HOST`, `ALIGNCV_SMTP_PORT`, `ALIGNCV_SMTP_USER`, `ALIGNCV_SMTP_PASS`
+- `ALIGNCV_WHATSAPP_TOKEN`, `ALIGNCV_WHATSAPP_PHONE_ID` (optional official WhatsApp Cloud API)
+
+## Setup & Local Run
+
+Requirements: Node.js 22.5+ (tested on Node.js v26.14.0).
 
 ```bash
-# Terminal 1 — Backend (from aligncv/backend)
-cd backend
+# Terminal 1 — Backend (http://127.0.0.1:8000)
+cd aligncv/backend
 npm install
 npm run dev
 ```
 
 ```bash
-# Terminal 2 — Frontend (from aligncv/frontend)
-cd frontend
+# Terminal 2 — Frontend (http://localhost:5173)
+cd aligncv/frontend
 npm install
 npm run dev
 ```
 
-## Browser Extension (LinkedIn, Naukri & Indeed)
+## Database Schema & Additive Migrations (`node:sqlite`)
 
-1. Start the backend (`http://127.0.0.1:8000`) and open the web app (`http://localhost:5173`) once to create your account and fill/upload your Master Profile.
-2. In Chrome or Edge, open `chrome://extensions` (or `edge://extensions`) and enable **Developer mode**.
-3. Click **Load unpacked** and select `aligncv/extension`.
-4. Open any job listing on **LinkedIn**, **Naukri**, or **Indeed** — sign in via the floating **AlignCV** pill or extension icon to automatically extract the JD, match against your profile skills, create a tailored ATS resume, and download `.docx`.
+Initialized automatically by `backend/src/config/database.js` (`getDb()` + `ensureColumns()`):
 
-- Web app: `http://localhost:5173`
-- Health check: `http://127.0.0.1:8000/api/health`
+- `users`, `sessions`, `profiles` — user authentication (`email_verified`, `verification_token`, `reset_token`, `reset_expires_at`), persistent token sessions, and per-user Master Profiles
+- `resumes` — per-user tailored resume snapshots, match scores, application statuses, and exports (`docx` / `pdf`)
+- `agent_settings`, `agent_runs` — per-user provider keys, auto-pilot thresholds, cancellation flag (`cancelled`), and step execution traces
+- `user_sources`, `jobs` — enabled job portals (`remotive`, `arbeitnow`, `greenhouse`, `lever`, `ashby`), match weights, and deduplicated discovered jobs store (`is_expired`)
+- `outreach_items`, `send_batches`, `send_attempts` — draft email/WhatsApp/SMS items with contact provenance (`contact_type`, `contact_source_url`, `verification_status`), explicit batch approval, idempotency keys, and ambiguous send reconciliation (`uncertain`)
+- `audit_events` — timestamped user workflow audit log
 
-Vite proxies `/api/*` to Express.js, so the browser uses same-origin requests. The backend creates `backend/data/aligncv.sqlite3` on first run. Original resume files are parsed in memory and are not retained.
+## API Reference Groups (`/api`)
 
-## Backend endpoints
+- **Health**: `GET /api/health`
+- **Auth & Account**: `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout`, `POST /api/auth/verify-email`, `POST /api/auth/resend-verification`, `POST /api/auth/forgot-password`, `POST /api/auth/reset-password`, `GET /api/auth/sessions`, `DELETE /api/auth/sessions/:prefix`, `DELETE /api/auth/account`
+- **Profile & Resumes**: `GET /api/profile`, `PUT /api/profile`, `POST /api/resume/parse`, `POST /api/jd/analyze`, `POST /api/resume/tailor`, `GET/POST /api/resumes`, `GET/DELETE /api/resumes/:id`, `PATCH /api/resumes/:id/status`, `GET /api/resumes/:id/export.docx`, `GET /api/resumes/:id/export.pdf`
+- **Sources, Jobs & Audit**: `GET/PUT /api/sources`, `GET /api/jobs`, `PATCH /api/jobs/:id/expire`, `POST /api/jobs/:id/queue`, `GET /api/audit/events`
+- **AI Agent**: `GET/PUT /api/agent/settings`, `GET /api/agent/runs`, `POST /api/agent/runs/:id/cancel`, `POST /api/agent/discover`, `POST /api/agent/run`
+- **Outreach & Bulk Send**: `GET/POST /api/outreach`, `PATCH/DELETE /api/outreach/:id`, `POST /api/outreach/approve`, `POST /api/outreach/:id/send`, `POST /api/outreach/send-all`, `GET /api/outreach/batches/latest`, `POST /api/outreach/batches/:batchId/cancel`, `GET /api/outreach/attempts`, `POST /api/outreach/:id/followup`, `POST /api/outreach/:id/whatsapp`
+- **Legacy Email Helpers**: `POST /api/email/draft`, `POST /api/email/send`
 
-- `GET /api/health` — API status, storage mode, and active AI provider
-- `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout` — token authentication
-- `GET /api/profile`, `PUT /api/profile` — per-user master profile persistence
-- `POST /api/resume/parse` — DOCX/PDF/TXT text extraction and full profile auto-fill suggestions
-- `POST /api/jd/analyze` — job keyword comparison against profile evidence
-- `POST /api/resume/tailor` — filter & reorder existing skills and experience for the JD; returns an ATS-ready draft
-- `POST /api/agent/run`, `GET /api/agent/runs` — 5-step Agentic AI pipeline (Job/Company Intel -> Fit Check -> AI Tailor -> Self-Refining ATS Critic -> Outreach & Auto-Pilot)
-- `GET /api/agent/settings`, `PUT /api/agent/settings` — per-user Gemini / OpenAI API key, auto-pilot, and SMTP settings
-- `POST /api/email/draft`, `POST /api/email/send` — tailored company outreach email drafting and SMTP sending with A4 `.docx` attachment
-- `GET /api/resumes`, `POST /api/resumes`, `GET /api/resumes/:id`, `DELETE /api/resumes/:id` — saved versions
-- `PATCH /api/resumes/:id/status` — application tracker status
-- `GET /api/resumes/:id/export.docx` — server-generated A4 ATS-first DOCX
+## Browser Extension Setup
 
-## Included
+1. Start the backend (`http://127.0.0.1:8000`) and sign in at `http://localhost:5173`.
+2. Open `chrome://extensions` (or `edge://extensions`), enable **Developer mode**, click **Load unpacked**, and select `aligncv/extension`.
+3. Open a job post on LinkedIn, Naukri, Indeed, or a company career page and use the popup or floating pill.
 
-- Multi-user account creation, login, and per-user SQLite persistence
-- Responsive dashboard, **AI Agent Hub** (Gemini / OpenAI / Local Rules + Auto-Pilot), resume history, and master profile editor
-- DOCX/PDF/TXT resume parsing & automatic profile form fill
-- LinkedIn, Naukri, Indeed & career-page Chrome/Edge extension with company email extraction, 5-step AI Agent trace, and 1-click Gmail/SMTP outreach
-- True A4 single-column ATS resume preview, Print → Save as PDF, and server-generated A4 `.docx` export
-- Fact-safety guardrail so AI tailoring never invents skills, employers, metrics, or dates outside your Master Profile
+## Deployment Notes
+
+1. Set `PORT`, `HOST=0.0.0.0`, `ALIGNCV_DB_PATH` on a persistent volume, and provider keys in production environment variables.
+2. Build static frontend assets with `cd frontend && npm run build` (`frontend/dist/`) and serve behind Nginx/reverse proxy routing `/api/*` to the Express backend (`cd backend && npm start`).
+3. Ensure SMTP credentials or OAuth mail relay and HTTPS origins are configured before enabling production outreach.
+
+## Test & Verification Commands
+
+- Backend syntax check: `node --check` across all `backend/*.js` files
+- Frontend production build: `cd aligncv/frontend && npm run build`
+- Acceptance & API/Agent/E2E verification scripts (isolated temp DB, mock SMTP, headless Edge CDP) are documented in `PROJECT_AUDIT_REPORT.md` and companion reports.

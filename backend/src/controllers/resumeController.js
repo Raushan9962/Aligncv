@@ -8,7 +8,8 @@ import {
   updateResumeStatusForUser,
   upsertResumeForUser,
 } from '../models/resumeModel.js';
-import { createDocx, MAX_TEXT_CHARS, readResumeFile } from '../services/fileService.js';
+import { getUserSourceConfig } from '../models/sourceJobModel.js';
+import { createDocx, createPdf, MAX_TEXT_CHARS, readResumeFile } from '../services/fileService.js';
 import {
   analyzeJobDescription,
   detectResumeDetails,
@@ -24,13 +25,22 @@ export async function parseResume(req, res, next) {
       res.status(422).json({ detail: 'Please attach a resume file.' });
       return;
     }
+    if (!req.file.buffer || req.file.buffer.length === 0) {
+      res.status(422).json({ detail: 'Uploaded file is empty.' });
+      return;
+    }
     const text = await readResumeFile(req.file.originalname || '', req.file.buffer);
+    const scannedWarning =
+      !text.trim() && String(req.file.originalname || '').toLowerCase().endsWith('.pdf')
+        ? 'No selectable text detected in this PDF (scanned or image-only PDF). Please enter or review details manually.'
+        : '';
     res.json({
       fileName: req.file.originalname,
       text,
       detected: detectResumeDetails(text),
       profileDraft: parseResumeProfile(text),
       pagesOrChars: text.length,
+      scannedWarning,
       stored: false,
     });
   } catch (error) {
@@ -49,7 +59,9 @@ export function analyzeJd(req, res) {
     res.status(422).json({ detail: 'Paste more of the job description before analysis' });
     return;
   }
-  res.json({ analysis: analyzeJobDescription(profile, jdText) });
+  const weights = req.body?.weights && typeof req.body.weights === 'object' ? req.body.weights : getUserSourceConfig(req.user.id).matchWeights;
+  const analysis = analyzeJobDescription(profile, jdText, { title: req.body?.title || '', weights });
+  res.json({ analysis, injectionAttemptDetected: Boolean(analysis.injectionAttemptDetected) });
 }
 
 export function tailorResume(req, res) {
@@ -166,6 +178,29 @@ export async function exportResumeDocx(req, res, next) {
       'Content-Disposition',
       `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`,
     );
+    res.send(buffer);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function exportResumePdf(req, res, next) {
+  try {
+    const record = findResumeByIdForUser(req.params.id, req.user.id);
+    if (!record) {
+      res.status(404).json({ detail: 'Resume not found' });
+      return;
+    }
+    const buffer = await createPdf(record);
+    const personal = record.profileSnapshot?.personal || {};
+    const slug =
+      `${personal.name || 'resume'}_${record.title || 'tailored_resume'}`
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '') || 'resume';
+    const filename = `${slug}.pdf`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`);
     res.send(buffer);
   } catch (error) {
     next(error);

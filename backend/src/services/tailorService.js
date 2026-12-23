@@ -98,7 +98,45 @@ export function getProfileText(profile = {}) {
   return chunks.filter(Boolean).map(String).join(' ');
 }
 
-export function analyzeJobDescription(profile = {}, jdText = '') {
+export function sanitizeUntrustedJdText(raw = '') {
+  const source = String(raw || '').slice(0, 50000);
+  const injectionPattern = /(ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions|system\s+prompt|override\s+rules|execute\s+tool|send\s+email\s+immediately|bypass\s+approval|<\s*\/?\s*(?:system|instructions|assistant|tool_call)\s*>)/i;
+  const flaggedInjection = injectionPattern.test(source);
+  const withoutTags = source
+    .replace(/<system>[\s\S]*?<\/system>/gi, ' ')
+    .replace(/<instructions>[\s\S]*?<\/instructions>/gi, ' ')
+    .replace(/<assistant>[\s\S]*?<\/assistant>/gi, ' ')
+    .replace(/<\/?untrusted_job_description>/gi, ' ');
+  const safeLines = withoutTags
+    .split(/\r?\n/)
+    .filter((line) => !injectionPattern.test(line))
+    .join('\n');
+  return {
+    text: safeLines.trim(),
+    flaggedInjection,
+  };
+}
+
+export function extractJdFacts(jdText = '') {
+  const text = String(jdText || '');
+  const expMatch = text.match(/\b(\d+\s*(?:-|to|–)?\s*\d*\+?\s*years?(?:\s+of\s+experience)?)/i);
+  const salaryMatch = text.match(/(?:[$₹€£]\s?\d[\d,]*(?:\s*[kKlL]|(?:\s*-\s*[$₹€£]?\s?\d[\d,]*\s*[kKlL]?))?|\b\d+(?:\.\d+)?\s*(?:-|to)?\s*\d*(?:\.\d+)?\s*(?:lpa|lakhs?|ctc)\b)/i);
+  const remoteMatch = text.match(/\b(remote|hybrid|on-site|onsite|work from home)\b/i);
+  const unknownFields = [];
+  if (!expMatch) unknownFields.push('experience_requirement');
+  if (!salaryMatch) unknownFields.push('salary');
+  if (!remoteMatch) unknownFields.push('work_mode');
+  return {
+    experienceRequirement: expMatch ? expMatch[1].trim() : '',
+    salary: salaryMatch ? salaryMatch[0].trim() : '',
+    workMode: remoteMatch ? remoteMatch[1].trim() : '',
+    unknownFields,
+  };
+}
+
+export function analyzeJobDescription(profile = {}, rawJdText = '', opts = {}) {
+  const sanitized = sanitizeUntrustedJdText(rawJdText);
+  const jdText = sanitized.text;
   const keywords = KEYWORD_BANK.filter((item) =>
     item.aliases.some((alias) => containsAlias(jdText, alias)),
   );
@@ -116,11 +154,54 @@ export function analyzeJobDescription(profile = {}, jdText = '') {
     item.aliases.some((alias) => containsAlias(profileText, alias)),
   );
   const missing = keywords.filter((item) => !matched.includes(item));
+
+  const skillRatio = keywords.length ? matched.length / keywords.length : 0;
+  const personalRole = normalize(profile?.personal?.role || '');
+  const jdTitleSample = normalize(String(opts.title || jdText.slice(0, 220)));
+  const roleWords = personalRole.split(' ').filter((w) => w.length >= 3);
+  const roleHits = roleWords.filter((w) => jdTitleSample.includes(w)).length;
+  const roleRatio = roleWords.length ? roleHits / roleWords.length : skillRatio;
+
+  const prefLoc = normalize(profile?.personal?.preferredLocations || profile?.personal?.location || '');
+  const prefMode = normalize(profile?.personal?.workMode || '');
+  const jdLower = normalize(jdText);
+  const locHit =
+    (prefMode && jdLower.includes(prefMode)) ||
+    (prefLoc && prefLoc.split(',').some((p) => p.trim().length >= 3 && jdLower.includes(p.trim()))) ||
+    jdLower.includes('remote');
+  const locRatio = locHit ? 1 : 0;
+
+  const weights = opts.weights || { skills: 70, role: 20, location: 10 };
+  const wSum = (Number(weights.skills) || 70) + (Number(weights.role) || 20) + (Number(weights.location) || 10) || 100;
+  const weightedScore = keywords.length
+    ? Math.round(
+        ((skillRatio * (Number(weights.skills) || 70) +
+          roleRatio * (Number(weights.role) || 20) +
+          locRatio * (Number(weights.location) || 10)) /
+          wSum) *
+          100,
+      )
+    : 0;
+  const score = Math.max(0, Math.min(100, matched.length === 0 ? 0 : weightedScore));
+  const facts = extractJdFacts(jdText);
+  const recommendation = score >= 70 ? 'apply' : score >= 35 ? 'review' : 'skip';
+  const explanation = keywords.length
+    ? `${matched.length}/${keywords.length} skills matched (${Math.round(skillRatio * 100)}% skill overlap; role ${Math.round(roleRatio * 100)}%; location/mode ${locRatio * 100}%). Missing: ${missing.slice(0, 5).map((m) => m.label).join(', ') || 'none'}.`
+    : 'No recognized skill keywords found in the job description.';
+
   return {
     keywords,
     matched,
     missing,
-    score: keywords.length ? Math.round((matched.length / keywords.length) * 100) : 0,
+    score,
+    skillScore: Math.round(skillRatio * 100),
+    roleScore: Math.round(roleRatio * 100),
+    locationScore: locRatio * 100,
+    recommendation,
+    explanation,
+    facts,
+    unknownFields: facts.unknownFields,
+    injectionAttemptDetected: sanitized.flaggedInjection,
   };
 }
 
@@ -525,20 +606,36 @@ const IGNORED_EMAIL_DOMAINS = new Set([
 ]);
 
 export function extractPhonesFromText(raw = '') {
-  const matches = String(raw || '').match(/(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3,5}\)?[\s.-]?)?\d{3,5}[\s.-]?\d{4,6}/g) || [];
+  const source = String(raw || '');
   const phones = [];
   const seen = new Set();
-  for (const candidate of matches) {
-    const cleaned = candidate.replace(/\s+/g, ' ').trim();
+  const addCandidate = (cleaned, hadSeparatorOrPlus) => {
     const digits = cleaned.replace(/\D/g, '');
-    if (digits.length < 10 || digits.length > 14) continue;
-    // Skip obvious salary ranges, dates, or repeated digits like 0000000000
-    if (/^(\d)\1{7,}$/.test(digits)) continue;
-    if (/^(19|20)\d{6}$/.test(digits)) continue;
+    if (digits.length < 10 || digits.length > 14) return;
+    // Reject sentinel / ID / timestamp bare integers such as 2147483647 (INT_MAX) or 16/17xxxxxxxx
+    if (digits === '2147483647') return;
+    if (/^(\d)\1{6,}$/.test(digits)) return;
+    if (/^(?:19|20)\d{6}$/.test(digits)) return;
+    if (!hadSeparatorOrPlus && !/^[6-9]\d{9}$/.test(digits)) return;
     if (!seen.has(digits)) {
       seen.add(digits);
       phones.push(cleaned);
     }
+  };
+
+  // Explicit contextual phone matches (accepts unformatted 10-digit mobile numbers only near phone keywords)
+  const ctxRe = /(?:phone|tel|telephone|mobile|mob|call|whatsapp|contact)\s*[:\-]?\s*(\+?\d[\d\s().\-]{8,18}\d)/gi;
+  let m;
+  while ((m = ctxRe.exec(source)) !== null) {
+    const cleaned = m[1].replace(/\s+/g, ' ').trim();
+    addCandidate(cleaned, true);
+  }
+
+  // Standalone formatted numbers (must contain + or space/dash/paren/dot separators, never bare integers)
+  const fmtRe = /(?:\+\d{1,3}[\s.-]?|\(\d{3,5}\)[\s.-]?)\d{2,5}[\s.-]?\d{3,5}(?:[\s.-]?\d{2,5})?|\b\d{3,5}[\s.-]\d{3,5}[\s.-]?\d{3,5}\b/g;
+  for (const match of source.match(fmtRe) || []) {
+    const cleaned = match.replace(/\s+/g, ' ').trim();
+    addCandidate(cleaned, /[+\s().-]/.test(cleaned));
   }
   return phones.slice(0, 5);
 }
@@ -550,7 +647,7 @@ export function normalizePhoneDigits(phone = '') {
 }
 
 export function extractCompanyInfoFromJd(jdText = '', company = '', jobUrl = '') {
-  const raw = String(jdText || '');
+  const raw = sanitizeUntrustedJdText(jdText).text;
   const emailMatches = raw.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi) || [];
   const emails = [];
   const seen = new Set();

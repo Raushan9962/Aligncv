@@ -1,22 +1,47 @@
 import { useState } from 'react';
-import { LockKeyhole, Mail, UserRound } from 'lucide-react';
+import { CheckCircle2, KeyRound, LockKeyhole, Mail, ShieldCheck, UserRound } from 'lucide-react';
 import Button from '../components/common/Button.jsx';
 import { Field } from '../components/common/Field.jsx';
 import { api, setAuthToken } from '../services/api.js';
 
 export default function AuthPage({ onAuthSuccess }) {
-  const [mode, setMode] = useState('register');
+  const [mode, setMode] = useState('register'); // 'register' | 'login' | 'forgot' | 'reset' | 'verify'
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [tokenInput, setTokenInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [info, setInfo] = useState('');
 
   const submit = async (event) => {
     event.preventDefault();
     setError('');
+    setInfo('');
     setLoading(true);
     try {
+      if (mode === 'forgot') {
+        const res = await api.forgotPassword(email.trim());
+        setInfo(res.detail || 'Reset code requested.');
+        setMode('reset');
+        return;
+      }
+      if (mode === 'reset') {
+        const res = await api.resetPassword(tokenInput.trim(), password);
+        setInfo(res.detail || 'Password updated. Please log in.');
+        setPassword('');
+        setTokenInput('');
+        setMode('login');
+        return;
+      }
+      if (mode === 'verify') {
+        await api.verifyEmail(tokenInput.trim());
+        setInfo('Email verified! You can log in now.');
+        setTokenInput('');
+        setMode('login');
+        return;
+      }
+
       const payload =
         mode === 'register'
           ? await api.register({ name: name.trim(), email: email.trim(), password })
@@ -51,6 +76,7 @@ export default function AuthPage({ onAuthSuccess }) {
             onClick={() => {
               setMode('register');
               setError('');
+              setInfo('');
             }}
             className={`rounded-lg py-2 text-[11px] font-semibold transition ${
               mode === 'register' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
@@ -63,6 +89,7 @@ export default function AuthPage({ onAuthSuccess }) {
             onClick={() => {
               setMode('login');
               setError('');
+              setInfo('');
             }}
             className={`rounded-lg py-2 text-[11px] font-semibold transition ${
               mode === 'login' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
@@ -83,36 +110,100 @@ export default function AuthPage({ onAuthSuccess }) {
               required
             />
           )}
-          <Field
-            label="Email"
-            type="email"
-            icon={Mail}
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="you@example.com"
-            required
-          />
-          <Field
-            label="Password"
-            type="password"
-            icon={LockKeyhole}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder={mode === 'register' ? 'At least 6 characters' : 'Enter your password'}
-            required
-          />
+
+          {(mode === 'register' || mode === 'login' || mode === 'forgot') && (
+            <Field
+              label="Email"
+              type="email"
+              icon={Mail}
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@example.com"
+              required
+            />
+          )}
+
+          {(mode === 'reset' || mode === 'verify') && (
+            <Field
+              label={mode === 'reset' ? 'Password reset code' : 'Email verification code'}
+              icon={KeyRound}
+              value={tokenInput}
+              onChange={(e) => setTokenInput(e.target.value)}
+              placeholder="Paste the verification/reset code"
+              required
+            />
+          )}
+
+          {(mode === 'register' || mode === 'login' || mode === 'reset') && (
+            <Field
+              label={mode === 'reset' ? 'New password' : 'Password'}
+              type="password"
+              icon={LockKeyhole}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder={mode === 'login' ? 'Enter your password' : 'At least 6 characters'}
+              required
+            />
+          )}
+
+          {info && (
+            <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-[11px] font-medium text-emerald-800">
+              <CheckCircle2 size={14} className="mt-0.5 shrink-0" />
+              <span>{info}</span>
+            </div>
+          )}
+
           {error && (
             <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-[11px] font-medium text-rose-700">
               {error}
             </div>
           )}
+
           <Button type="submit" className="w-full" disabled={loading}>
-            {loading ? 'Please wait…' : mode === 'register' ? 'Create account & setup profile' : 'Log in to workspace'}
+            {loading
+              ? 'Please wait…'
+              : mode === 'register'
+                ? 'Create account & setup profile'
+                : mode === 'login'
+                  ? 'Log in to workspace'
+                  : mode === 'forgot'
+                    ? 'Send reset code'
+                    : mode === 'reset'
+                      ? 'Reset password'
+                      : 'Verify email'}
           </Button>
         </form>
 
-        <div className="mt-5 rounded-xl bg-slate-50 px-3.5 py-3 text-[10px] leading-5 text-slate-500">
-          <strong>Flow:</strong> 1) Create account / Log in → 2) Fill your Master Profile form → 3) Paste or capture a JD from LinkedIn, Naukri, or Indeed to create your tailored resume.
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-[10px] font-semibold text-violet-700">
+          <button
+            type="button"
+            onClick={() => {
+              setMode(mode === 'forgot' || mode === 'reset' ? 'login' : 'forgot');
+              setError('');
+              setInfo('');
+            }}
+            className="hover:underline"
+          >
+            {mode === 'forgot' || mode === 'reset' ? '← Back to login' : 'Forgot password?'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode(mode === 'verify' ? 'login' : 'verify');
+              setError('');
+              setInfo('');
+            }}
+            className="hover:underline"
+          >
+            {mode === 'verify' ? '← Back to login' : 'Have a verification code?'}
+          </button>
+        </div>
+
+        <div className="mt-4 flex items-start gap-2 rounded-xl bg-slate-50 px-3.5 py-3 text-[10px] leading-5 text-slate-500">
+          <ShieldCheck size={14} className="mt-0.5 shrink-0 text-emerald-600" />
+          <span>
+            <strong>Flow:</strong> 1) Create account / Log in → 2) Fill your Master Profile form → 3) Discover jobs or open LinkedIn, Naukri, and Indeed via extension → 4) Review &amp; approve outreach in Outreach Hub.
+          </span>
         </div>
       </div>
     </div>

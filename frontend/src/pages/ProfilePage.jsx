@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -7,9 +7,11 @@ import {
   FileText,
   FileUp,
   GraduationCap,
+  KeyRound,
   Lightbulb,
   Link2,
   ListChecks,
+  LockKeyhole,
   Mail,
   MapPin,
   Phone,
@@ -22,12 +24,16 @@ import {
 import Button from '../components/common/Button.jsx';
 import { Field, TextareaField } from '../components/common/Field.jsx';
 import SectionHeading from '../components/common/SectionHeading.jsx';
+import { api } from '../services/api.js';
 
 export default function ProfilePage({
   profile,
   updateProfile,
   profileIsDemo,
   backendStatus,
+  currentUser,
+  onUserUpdated,
+  onAccountDeleted,
   onResetDemo,
   fromWizard,
   onReturnToBuilder,
@@ -38,6 +44,16 @@ export default function ProfilePage({
   const [selected, setSelected] = useState('personal');
   const uploadInputRef = useRef(null);
   const [dragging, setDragging] = useState(false);
+  const [sessions, setSessions] = useState([]);
+  const [verifyToken, setVerifyToken] = useState('');
+  const [accountMsg, setAccountMsg] = useState('');
+  const [deletePass, setDeletePass] = useState('');
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+
+  useEffect(() => {
+    if (backendStatus !== 'connected') return;
+    api.listSessions().then((r) => setSessions(r?.sessions || [])).catch(() => {});
+  }, [backendStatus]);
 
   const scrollTo = (id) => {
     setSelected(id);
@@ -136,12 +152,13 @@ export default function ProfilePage({
         <nav className="soft-card sticky top-[84px] hidden p-2 lg:block" aria-label="Profile sections">
           <p className="px-3 pb-2 pt-3 text-[9px] font-bold uppercase tracking-[.13em] text-slate-400">Sections</p>
           {[
-            ['personal', UserRound, 'Personal details'],
+            ['personal', UserRound, 'Personal & preferences'],
             ['summary', FileText, 'Summary'],
             ['experience', BriefcaseBusiness, 'Experience'],
             ['education', GraduationCap, 'Education'],
             ['skills', ListChecks, 'Skills'],
             ['projects', FileCheck2, 'Projects & more'],
+            ['security', LockKeyhole, 'Account & security'],
           ].map(([id, Icon, label]) => (
             <button
               key={id}
@@ -160,14 +177,37 @@ export default function ProfilePage({
 
         <div className="space-y-4">
           <section id="profile-personal" className="soft-card scroll-mt-24 p-5 sm:p-6">
-            <SectionHeading icon={UserRound} eyebrow="Basics" title="Personal details" description="How employers can identify and contact you." />
+            <SectionHeading icon={UserRound} eyebrow="Basics & Preferences" title="Personal details" description="How employers can identify, contact, and match you." />
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Full name" value={profile.personal?.name} onChange={(e) => updateProfile('personal.name', e.target.value)} placeholder="e.g. Riya Sharma" />
               <Field label="Professional title" value={profile.personal?.role} onChange={(e) => updateProfile('personal.role', e.target.value)} placeholder="e.g. Product Designer" />
               <Field label="Email" type="email" icon={Mail} value={profile.personal?.email} onChange={(e) => updateProfile('personal.email', e.target.value)} placeholder="you@example.com" />
               <Field label="Phone" type="tel" icon={Phone} value={profile.personal?.phone} onChange={(e) => updateProfile('personal.phone', e.target.value)} placeholder="+91 90000 00000" />
               <Field label="Location" icon={MapPin} value={profile.personal?.location} onChange={(e) => updateProfile('personal.location', e.target.value)} placeholder="City, Country" />
-              <Field label="LinkedIn or portfolio" icon={Link2} value={profile.personal?.linkedin} onChange={(e) => updateProfile('personal.linkedin', e.target.value)} placeholder="linkedin.com/in/you" />
+              <Field label="LinkedIn" icon={Link2} value={profile.personal?.linkedin} onChange={(e) => updateProfile('personal.linkedin', e.target.value)} placeholder="linkedin.com/in/you" />
+              <Field label="GitHub URL" icon={Link2} value={profile.personal?.github || ''} onChange={(e) => updateProfile('personal.github', e.target.value)} placeholder="github.com/you" />
+              <Field label="Portfolio URL" icon={Link2} value={profile.personal?.portfolio || ''} onChange={(e) => updateProfile('personal.portfolio', e.target.value)} placeholder="https://yourportfolio.dev" />
+              <Field label="Total experience" value={profile.personal?.totalExperience || ''} onChange={(e) => updateProfile('personal.totalExperience', e.target.value)} placeholder="e.g. 2.5 years" />
+              <Field label="Relevant experience" value={profile.personal?.relevantExperience || ''} onChange={(e) => updateProfile('personal.relevantExperience', e.target.value)} placeholder="e.g. 2 years Full Stack" />
+              <Field label="Current company" value={profile.personal?.currentCompany || ''} onChange={(e) => updateProfile('personal.currentCompany', e.target.value)} placeholder="e.g. Mayank Digital" />
+              <Field label="Notice period" value={profile.personal?.noticePeriod || ''} onChange={(e) => updateProfile('personal.noticePeriod', e.target.value)} placeholder="e.g. Immediate / 30 days" />
+              <Field label="Current salary / CTC" value={profile.personal?.currentSalary || ''} onChange={(e) => updateProfile('personal.currentSalary', e.target.value)} placeholder="e.g. 8 LPA" />
+              <Field label="Expected salary / CTC" value={profile.personal?.expectedSalary || ''} onChange={(e) => updateProfile('personal.expectedSalary', e.target.value)} placeholder="e.g. 12 LPA" />
+              <Field label="Preferred locations" value={profile.personal?.preferredLocations || ''} onChange={(e) => updateProfile('personal.preferredLocations', e.target.value)} placeholder="Bengaluru, Remote, Pune" />
+              <Field label="Preferred job roles" value={profile.personal?.preferredRoles || ''} onChange={(e) => updateProfile('personal.preferredRoles', e.target.value)} placeholder="Full Stack Developer, React Developer" />
+              <label className="block sm:col-span-2">
+                <span className="field-label">Work mode preference</span>
+                <select
+                  className="field-control"
+                  value={profile.personal?.workMode || 'Remote'}
+                  onChange={(e) => updateProfile('personal.workMode', e.target.value)}
+                >
+                  <option value="Remote">Remote</option>
+                  <option value="Hybrid">Hybrid</option>
+                  <option value="On-site">On-site</option>
+                  <option value="Any">Flexible (Remote / Hybrid / On-site)</option>
+                </select>
+              </label>
             </div>
           </section>
 
@@ -345,6 +385,133 @@ export default function ProfilePage({
                 rows={3}
                 placeholder="One certification per line"
               />
+            </div>
+          </section>
+
+          <section id="profile-security" className="soft-card scroll-mt-24 p-5 sm:p-6">
+            <SectionHeading
+              icon={LockKeyhole}
+              eyebrow="Security & Lifecycle"
+              title="Account, sessions & deletion"
+              description="Manage email verification, active browser sessions, or permanently delete your account."
+            />
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                <div>
+                  <p className="text-[11px] font-bold text-slate-800">
+                    Email Verification:{' '}
+                    <span className={currentUser?.emailVerified ? 'text-emerald-700' : 'text-amber-700'}>
+                      {currentUser?.emailVerified ? 'Verified ✓' : 'Pending verification'}
+                    </span>
+                  </p>
+                  <p className="mt-0.5 text-[10px] text-slate-500">{currentUser?.email}</p>
+                </div>
+                {!currentUser?.emailVerified && backendStatus === 'connected' && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      icon={KeyRound}
+                      onClick={async () => {
+                        try {
+                          const r = await api.resendVerification();
+                          setAccountMsg(r.detail || 'Verification email sent.');
+                        } catch (e) {
+                          setAccountMsg(e.message);
+                        }
+                      }}
+                    >
+                      Send Code
+                    </Button>
+                    <input
+                      className="field-control w-40 text-[11px]"
+                      value={verifyToken}
+                      onChange={(e) => setVerifyToken(e.target.value)}
+                      placeholder="Paste code"
+                    />
+                    <Button
+                      size="sm"
+                      onClick={async () => {
+                        try {
+                          const r = await api.verifyEmail(verifyToken);
+                          onUserUpdated?.(r.user);
+                          setVerifyToken('');
+                          setAccountMsg('Email verified!');
+                        } catch (e) {
+                          setAccountMsg(e.message);
+                        }
+                      }}
+                    >
+                      Verify
+                    </Button>
+                  </div>
+                )}
+              </div>
+
+              {sessions.length > 0 && (
+                <div className="rounded-xl border border-slate-200 p-3.5">
+                  <p className="text-[11px] font-bold text-slate-700">Active Sessions ({sessions.length})</p>
+                  <div className="mt-2 space-y-1.5">
+                    {sessions.map((s) => (
+                      <div key={s.idPrefix} className="flex items-center justify-between text-[10px] text-slate-600">
+                        <span>
+                          Token <code>{s.idPrefix}…</code> {s.current ? '· Current session' : ''}
+                        </span>
+                        {!s.current && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await api.revokeSession(s.idPrefix);
+                              setSessions((cur) => cur.filter((x) => x.idPrefix !== s.idPrefix));
+                            }}
+                            className="font-semibold text-rose-600 hover:underline"
+                          >
+                            Revoke
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {accountMsg && <p className="rounded-lg bg-violet-50 px-3 py-2 text-[10px] font-medium text-violet-800">{accountMsg}</p>}
+
+              <div className="rounded-xl border border-rose-200/70 bg-rose-50/40 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[11px] font-bold text-rose-800">Delete Account &amp; Data</p>
+                    <p className="text-[10px] text-rose-700/80">Permanently removes your profile, resumes, jobs, outreach drafts, and audit logs.</p>
+                  </div>
+                  <Button variant="secondary" size="sm" onClick={() => setConfirmDeleteOpen((v) => !v)}>
+                    {confirmDeleteOpen ? 'Cancel' : 'Delete Account'}
+                  </Button>
+                </div>
+                {confirmDeleteOpen && (
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <input
+                      type="password"
+                      className="field-control w-56 bg-white text-[11px]"
+                      value={deletePass}
+                      onChange={(e) => setDeletePass(e.target.value)}
+                      placeholder="Confirm your password"
+                    />
+                    <Button
+                      size="sm"
+                      onClick={async () => {
+                        try {
+                          await api.deleteAccount(deletePass);
+                          onAccountDeleted?.();
+                        } catch (e) {
+                          setAccountMsg(e.message);
+                        }
+                      }}
+                    >
+                      Permanently Delete
+                    </Button>
+                  </div>
+                )}
+              </div>
             </div>
           </section>
 

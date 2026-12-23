@@ -1,13 +1,31 @@
-import { ArrowLeft, Check, Download, Eye, FileCheck2, Pencil, Printer, ShieldCheck } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { ArrowLeft, Check, Download, Eye, FileCheck2, Pencil, Printer, ShieldCheck, Upload } from 'lucide-react';
 import Button from '../../components/common/Button.jsx';
 import { TextareaField } from '../../components/common/Field.jsx';
 import ApplicationHandoff from '../../components/resume/ApplicationHandoff.jsx';
 import ATSChecklist from '../../components/resume/ATSChecklist.jsx';
 import EmailOutreachCard from '../../components/resume/EmailOutreachCard.jsx';
 import ResumeSheet from '../../components/resume/ResumeSheet.jsx';
+import { api } from '../../services/api.js';
 import { buildTailoredContent } from '../../utils/resumeTailor.js';
 
-export default function ReviewStep({ draft, setDraft, profile, onBack, onSave, onDownload, onPrint, onOpenPortal, onMarkApplied }) {
+export default function ReviewStep({
+  draft,
+  setDraft,
+  profile,
+  backendStatus,
+  notify,
+  onBack,
+  onSave,
+  onDownload,
+  onDownloadPdf,
+  onPrint,
+  onOpenPortal,
+  onMarkApplied,
+}) {
+  const customFileRef = useRef(null);
+  const [uploadingCustom, setUploadingCustom] = useState(false);
+  const [uploadedLabel, setUploadedLabel] = useState('');
   const currentProfile = draft.profileSnapshot || profile;
   const tailored = draft.tailored || {
     summary: currentProfile.summary,
@@ -43,6 +61,11 @@ export default function ReviewStep({ draft, setDraft, profile, onBack, onSave, o
           <Button variant="secondary" size="sm" icon={Download} onClick={onDownload}>
             Download DOCX
           </Button>
+          {onDownloadPdf && (
+            <Button variant="secondary" size="sm" icon={Download} onClick={onDownloadPdf}>
+              Download PDF
+            </Button>
+          )}
           <Button size="sm" icon={Printer} onClick={onPrint}>
             Print / save PDF
           </Button>
@@ -50,6 +73,45 @@ export default function ReviewStep({ draft, setDraft, profile, onBack, onSave, o
       </div>
 
       <ApplicationHandoff draft={draft} onOpenPortal={onOpenPortal} onMarkApplied={onMarkApplied} />
+
+      {backendStatus === 'connected' && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-[11px]">
+          <div>
+            <strong className="text-slate-800">Already have your own pre-built resume?</strong>{' '}
+            <span className="text-slate-500">
+              {uploadedLabel
+                ? `Uploaded "${uploadedLabel}" as your default custom resume for Outreach Hub.`
+                : 'If you prefer an existing PDF or DOCX you created elsewhere, upload it to use in Outreach Hub.'}
+            </span>
+          </div>
+          <div>
+            <input
+              ref={customFileRef}
+              type="file"
+              accept=".pdf,.docx"
+              className="hidden"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (!file) return;
+                setUploadingCustom(true);
+                try {
+                  const res = await api.uploadCustomResume(file, '', true);
+                  setUploadedLabel(res.resume.fileName);
+                  notify?.(`Uploaded "${res.resume.fileName}". Select "My Uploaded Resume" in Outreach Hub.`);
+                } catch (err) {
+                  notify?.(err.message || 'Could not upload custom resume.', 'error');
+                } finally {
+                  setUploadingCustom(false);
+                }
+              }}
+            />
+            <Button size="sm" variant="secondary" icon={Upload} onClick={() => customFileRef.current?.click()} disabled={uploadingCustom}>
+              {uploadingCustom ? 'Uploading…' : 'Upload My Own PDF/DOCX'}
+            </Button>
+          </div>
+        </div>
+      )}
 
       {draft.agentTrace?.length > 0 && (
         <section className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">

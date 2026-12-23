@@ -37,7 +37,9 @@ export async function downloadDocx(profile, draft, tailored) {
     new Paragraph({
       children: [
         new TextRun({
-          text: [personal.email, personal.phone, personal.location, personal.linkedin].filter(Boolean).join('   |   '),
+          text: [personal.email, personal.phone, personal.location, personal.linkedin, personal.github, personal.portfolio]
+            .filter(Boolean)
+            .join('   |   '),
           font: 'Calibri',
           size: 18,
           color: '5B6470',
@@ -99,9 +101,14 @@ export async function downloadDocx(profile, draft, tailored) {
   if (projects.length) {
     children.push(heading('Selected Projects'));
     projects.forEach((item) => {
+      const stack = item.stack || item.technologies || '';
       children.push(
         new Paragraph({
-          children: [new TextRun({ text: item.name || '', bold: true, font: 'Calibri', size: 20, color: '1B2420' })],
+          tabStops: [{ type: TabStopType.RIGHT, position: TabStopPosition.MAX || contentWidth }],
+          children: [
+            new TextRun({ text: item.name || '', bold: true, font: 'Calibri', size: 20, color: '1B2420' }),
+            ...(stack ? [new TextRun({ text: `\t${stack}`, italics: true, font: 'Calibri', size: 18, color: '5B6470' })] : []),
+          ],
           spacing: { before: 60, after: 20 },
           keepNext: true,
         }),
@@ -112,12 +119,13 @@ export async function downloadDocx(profile, draft, tailored) {
   if (profile?.education?.length) {
     children.push(heading('Education'));
     profile.education.forEach((item) => {
+      const edDates = item.dates || item.year || '';
       children.push(
         new Paragraph({
           tabStops: [{ type: TabStopType.RIGHT, position: TabStopPosition.MAX || contentWidth }],
           children: [
             new TextRun({ text: item.degree || '', bold: true, font: 'Calibri', size: 20, color: '1B2420' }),
-            ...(item.dates ? [new TextRun({ text: `\t${item.dates}`, font: 'Calibri', size: 18, color: '5B6470' })] : []),
+            ...(edDates ? [new TextRun({ text: `\t${edDates}`, font: 'Calibri', size: 18, color: '5B6470' })] : []),
           ],
           spacing: { before: 50, after: 20 },
           keepNext: true,

@@ -1,13 +1,18 @@
 import {
   ArrowRight,
+  Bot,
+  Briefcase,
+  CalendarClock,
   CheckCircle2,
   ChevronRight,
   FileCheck2,
   Files,
   FileText,
   FileUp,
+  Globe,
   Lightbulb,
   ListChecks,
+  MailCheck,
   Pencil,
   Plus,
   Target,
@@ -31,13 +36,29 @@ function HowItWorks({ icon: Icon, title, text }) {
   );
 }
 
-export default function OverviewPage({ profile, history, profileIsDemo, onCreate, onTrySample, onNavigate, onOpenResume }) {
+export default function OverviewPage({
+  profile,
+  history,
+  profileIsDemo,
+  dashboardMeta = {},
+  onCreate,
+  onTrySample,
+  onNavigate,
+  onOpenResume,
+}) {
   const completeness = profileCompleteness(profile);
   const average = history.length
     ? Math.round(history.reduce((total, item) => total + (item.analysis?.score || 0), 0) / history.length)
     : null;
   const name = profile.personal?.name?.split(' ')[0] || 'there';
   const dateLabel = new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date());
+  const sources = dashboardMeta.sources || [];
+  const jobs = dashboardMeta.jobs || [];
+  const outreachItems = dashboardMeta.outreachItems || [];
+  const stats = dashboardMeta.outreachStats || {};
+  const agentRuns = dashboardMeta.agentRuns || [];
+  const interviews = outreachItems.filter((i) => i.status === 'interview_scheduled' || i.interviewAt);
+  const followUpsDue = outreachItems.filter((i) => i.isFollowUpDue);
 
   return (
     <div className="mx-auto max-w-[1450px] space-y-6">
@@ -151,6 +172,172 @@ export default function OverviewPage({ profile, history, profileIsDemo, onCreate
           tint="amber"
         />
       </div>
+
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <button
+          onClick={() => onNavigate('agent')}
+          className="soft-card flex items-center justify-between gap-3 p-4 text-left transition hover:border-violet-200 hover:bg-violet-50/30"
+        >
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Selected sources</p>
+            <p className="mt-1 text-[20px] font-bold text-slate-900">{sources.length}</p>
+            <p className="mt-0.5 truncate text-[10px] text-slate-500">
+              {sources.length ? sources.join(', ') : 'Configure feeds in AI Agent'}
+            </p>
+          </div>
+          <Globe size={18} className="shrink-0 text-violet-600" />
+        </button>
+
+        <button
+          onClick={() => onNavigate('agent')}
+          className="soft-card flex items-center justify-between gap-3 p-4 text-left transition hover:border-violet-200 hover:bg-violet-50/30"
+        >
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Discovered jobs</p>
+            <p className="mt-1 text-[20px] font-bold text-slate-900">{jobs.length}</p>
+            <p className="mt-0.5 text-[10px] text-slate-500">
+              {jobs.filter((j) => (j.matchScore || 0) >= 65 && !j.isExpired).length} high-match active
+            </p>
+          </div>
+          <Briefcase size={18} className="shrink-0 text-emerald-600" />
+        </button>
+
+        <button
+          onClick={() => onNavigate('outreach')}
+          className="soft-card flex items-center justify-between gap-3 p-4 text-left transition hover:border-violet-200 hover:bg-violet-50/30"
+        >
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Outreach & approval</p>
+            <p className="mt-1 text-[20px] font-bold text-slate-900">
+              {stats.approved || 0} <span className="text-[12px] font-normal text-slate-400">/ {stats.total || 0}</span>
+            </p>
+            <p className="mt-0.5 text-[10px] text-slate-500">
+              {stats.pendingReview || 0} queued · {stats.sent || 0} sent
+            </p>
+          </div>
+          <MailCheck size={18} className="shrink-0 text-sky-600" />
+        </button>
+
+        <button
+          onClick={() => onNavigate('outreach')}
+          className="soft-card flex items-center justify-between gap-3 p-4 text-left transition hover:border-violet-200 hover:bg-violet-50/30"
+        >
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Interviews & follow-ups</p>
+            <p className="mt-1 text-[20px] font-bold text-slate-900">{interviews.length}</p>
+            <p className="mt-0.5 text-[10px] text-slate-500">
+              {followUpsDue.length} follow-up{followUpsDue.length === 1 ? '' : 's'} due · {agentRuns.length} agent runs
+            </p>
+          </div>
+          <CalendarClock size={18} className="shrink-0 text-amber-600" />
+        </button>
+      </div>
+
+      {(interviews.length > 0 || followUpsDue.length > 0 || agentRuns.length > 0 || outreachItems.length > 0) && (
+        <div className="grid gap-5 xl:grid-cols-2">
+          <section className="soft-card p-5 sm:p-6">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <CalendarClock size={16} className="text-amber-600" />
+                <h3 className="text-[14px] font-bold text-slate-800">Interview reminders & outreach drafts</h3>
+              </div>
+              <button
+                onClick={() => onNavigate('outreach')}
+                className="text-[11px] font-semibold text-violet-600 hover:text-violet-700"
+              >
+                Open Outreach Hub
+              </button>
+            </div>
+            {interviews.length > 0 || followUpsDue.length > 0 ? (
+              <div className="mt-4 divide-y divide-slate-100">
+                {interviews.slice(0, 3).map((item) => (
+                  <div key={item.id} className="flex items-center justify-between gap-3 py-2.5 text-[11px]">
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-slate-800">
+                        {item.title} · {item.company || 'Company'}
+                      </p>
+                      <p className="mt-0.5 truncate text-[10px] text-slate-500">
+                        {item.interviewAt ? `Interview: ${item.interviewAt}` : 'Interview scheduled'}
+                        {item.interviewNotes ? ` — ${item.interviewNotes}` : ''}
+                      </p>
+                    </div>
+                    <span className="shrink-0 rounded-md bg-emerald-50 px-2 py-0.5 text-[9px] font-bold text-emerald-700">
+                      Interview
+                    </span>
+                  </div>
+                ))}
+                {followUpsDue.slice(0, 2).map((item) => (
+                  <div key={`fu-${item.id}`} className="flex items-center justify-between gap-3 py-2.5 text-[11px]">
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-slate-800">
+                        Follow-up due: {item.title} · {item.company || 'Company'}
+                      </p>
+                      <p className="mt-0.5 truncate text-[10px] text-slate-500">{item.recipientEmail || 'Official link'}</p>
+                    </div>
+                    <span className="shrink-0 rounded-md bg-amber-50 px-2 py-0.5 text-[9px] font-bold text-amber-700">
+                      Follow-up
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="mt-4 divide-y divide-slate-100">
+                {outreachItems.slice(0, 3).map((item) => (
+                  <div key={item.id} className="flex items-center justify-between gap-3 py-2.5 text-[11px]">
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-slate-800">
+                        {item.title} · {item.company || 'Company'}
+                      </p>
+                      <p className="mt-0.5 truncate text-[10px] text-slate-500">
+                        {item.recipientEmail || 'No email'} ({item.contactType || 'manual'}) · {item.emailSubject}
+                      </p>
+                    </div>
+                    <span className="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 text-[9px] font-semibold text-slate-600">
+                      {item.approved ? 'Approved' : item.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="soft-card p-5 sm:p-6">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Bot size={16} className="text-violet-600" />
+                <h3 className="text-[14px] font-bold text-slate-800">Recent AI agent activity</h3>
+              </div>
+              <button
+                onClick={() => onNavigate('agent')}
+                className="text-[11px] font-semibold text-violet-600 hover:text-violet-700"
+              >
+                Open AI Agent
+              </button>
+            </div>
+            {agentRuns.length ? (
+              <div className="mt-4 divide-y divide-slate-100">
+                {agentRuns.slice(0, 3).map((run) => (
+                  <div key={run.id} className="flex items-center justify-between gap-3 py-2.5 text-[11px]">
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-slate-800">
+                        {run.title || 'Target role'} · {run.company || 'Company'}
+                      </p>
+                      <p className="mt-0.5 truncate text-[10px] text-slate-500">
+                        {run.providerUsed || 'local'} · Match {run.matchScore ?? 0}% · ATS est. {run.atsScore ?? 0}%
+                      </p>
+                    </div>
+                    <span className="shrink-0 rounded-md bg-violet-50 px-2 py-0.5 text-[9px] font-bold text-violet-700">
+                      {run.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="mt-4 text-[11px] text-slate-500">No agent runs recorded yet. Discover jobs or run a target role from AI Agent.</p>
+            )}
+          </section>
+        </div>
+      )}
 
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.6fr)_minmax(290px,.8fr)]">
         <section className="soft-card overflow-hidden">

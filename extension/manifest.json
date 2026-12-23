@@ -1,29 +1,43 @@
 {
   "manifest_version": 3,
-  "name": "AlignCV — Job Resume Tailor",
-  "version": "0.1.0",
-  "description": "Reads the active job description on LinkedIn, Naukri, and Indeed and tailors your AlignCV resume to match.",
+  "name": "AlignCV — AI Job Agent & Outreach",
+  "version": "0.2.1",
+  "description": "Automatically extracts JD & recruiter contacts on LinkedIn, Naukri, Indeed, Glassdoor, Wellfound, Foundit & ATS boards, builds ATS A4 resumes, and queues personalized outreach.",
   "permissions": ["activeTab", "scripting", "storage"],
   "host_permissions": [
     "http://127.0.0.1:8000/*",
     "http://localhost:8000/*",
-    "https://www.linkedin.com/*",
-    "https://www.naukri.com/*",
-    "https://*.indeed.com/*"
+    "http://localhost:5173/*",
+    "http://127.0.0.1:5173/*",
+    "http://localhost:5174/*",
+    "http://127.0.0.1:5174/*",
+    "https://*/*"
   ],
   "background": {
     "service_worker": "background.js"
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "AlignCV — Tailor Resume"
+    "default_title": "AlignCV — AI Job Agent"
   },
   "content_scripts": [
     {
       "matches": [
-        "https://www.linkedin.com/*",
-        "https://www.naukri.com/*",
-        "https://*.indeed.com/*"
+        "http://localhost:5173/*",
+        "http://127.0.0.1:5173/*",
+        "http://localhost:5174/*",
+        "http://127.0.0.1:5174/*"
+      ],
+      "js": ["bridge.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://*/*"
+      ],
+      "exclude_matches": [
+        "http://localhost/*",
+        "http://127.0.0.1/*"
       ],
       "js": ["extractor.js", "content.js"],
       "run_at": "document_idle"
