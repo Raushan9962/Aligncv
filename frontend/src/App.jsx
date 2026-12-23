@@ -7,6 +7,7 @@ import WizardStepper from './components/resume/WizardStepper.jsx';
 import { DEMO_PROFILE, SAMPLE_JD, STORAGE_KEY } from './constants/demoProfile.js';
 import AuthPage from './pages/AuthPage.jsx';
 import AgentPage from './pages/AgentPage.jsx';
+import DiscoveryPage from './pages/DiscoveryPage.jsx';
 import HistoryPage from './pages/HistoryPage.jsx';
 import OutreachPage from './pages/OutreachPage.jsx';
 import OverviewPage from './pages/OverviewPage.jsx';
@@ -771,15 +772,17 @@ export default function App() {
   const pageTitle =
     page === 'overview'
       ? 'Overview'
-      : page === 'agent'
-        ? 'AI Agent'
-        : page === 'outreach'
-          ? 'Outreach Hub'
-          : page === 'resumes'
-            ? 'My resumes'
-            : page === 'profile'
-              ? 'Master profile'
-              : 'Create resume';
+      : page === 'discovery'
+        ? 'AI Job Discovery'
+        : page === 'agent'
+          ? 'AI Agent'
+          : page === 'outreach'
+            ? 'Outreach Hub'
+            : page === 'resumes'
+              ? 'My resumes'
+              : page === 'profile'
+                ? 'Master profile'
+                : 'Create resume';
   const stepNames = ['Resume & profile', 'Job description', 'Match analysis', 'Review & export'];
 
   return (
@@ -824,6 +827,29 @@ export default function App() {
                 navigate(nextPage);
               }}
               onOpenResume={openSavedResume}
+            />
+          )}
+
+          {page === 'discovery' && (
+            <DiscoveryPage
+              profile={profile}
+              backendStatus={backendStatus}
+              onNavigateOutreach={() => navigate('outreach')}
+              onOpenResumeById={async (resumeId) => {
+                let target = history.find((item) => item.id === resumeId);
+                if (!target && backendStatus === 'connected') {
+                  try {
+                    const latest = await api.listResumes();
+                    setHistory(latest);
+                    target = latest.find((item) => item.id === resumeId);
+                  } catch {
+                    /* ignore */
+                  }
+                }
+                if (target) openSavedResume(target);
+              }}
+              onJobsChanged={refreshDashboardMeta}
+              notify={notify}
             />
           )}
 

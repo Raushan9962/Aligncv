@@ -208,6 +208,64 @@ export const api = {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload || {}),
   }),
+  discoverOutreachContact: (id, payload = {}) => request(`/outreach/${encodeURIComponent(id)}/discover-contact`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }),
+  refreshOutreachContact: (id, payload = {}) => request(`/outreach/${encodeURIComponent(id)}/refresh-contact`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }),
+  generateOutreachEmail: (id) => request(`/outreach/${encodeURIComponent(id)}/generate-email`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  }),
+  startBatchContactDiscovery: (payload = {}) => request('/outreach/discover-contacts-batch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }),
+  getContactDiscoveryJob: (jobId) => request(`/outreach/contact-jobs/${encodeURIComponent(jobId)}`),
+  listDiscoveredContacts: () => request('/outreach/contacts'),
+  toggleSaveJob: (id, saved) => request(`/jobs/${encodeURIComponent(id)}/save`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(saved !== undefined ? { saved } : {}),
+  }),
+  updateJobStatus: (id, status) => request(`/jobs/${encodeURIComponent(id)}/status`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status }),
+  }),
+  generateJobCoverLetter: (id, payload = {}) => request(`/jobs/${encodeURIComponent(id)}/cover-letter`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }),
+  tailorResumeForJob: (id, payload = { forceCreate: true }) => request(`/jobs/${encodeURIComponent(id)}/tailor-resume`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }),
+  startBackgroundDiscovery: (payload = {}) => request('/jobs/discover-background', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }),
+  getBackgroundDiscoveryStatus: (jobId) => request(`/jobs/discover-jobs/${encodeURIComponent(jobId)}`),
+  getDiscoverySchedule: () => request('/jobs/schedule'),
+  saveDiscoverySchedule: (payload = {}) => request('/jobs/schedule', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }),
+  listNotifications: (limit = 30) => request(`/notifications?limit=${limit}`),
+  markNotificationRead: (id = 'all') => request(`/notifications/${encodeURIComponent(id)}/read`, {
+    method: 'PATCH',
+  }),
 };
 
 export function downloadBlob(blob, filename) {

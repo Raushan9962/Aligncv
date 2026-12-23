@@ -159,11 +159,19 @@ export function getDb() {
       platform TEXT NOT NULL DEFAULT '',
       title TEXT NOT NULL DEFAULT '',
       company TEXT NOT NULL DEFAULT '',
+      location TEXT NOT NULL DEFAULT '',
+      jd_text TEXT NOT NULL DEFAULT '',
       recruiter_name TEXT NOT NULL DEFAULT '',
+      recruiter_designation TEXT NOT NULL DEFAULT '',
+      application_method TEXT NOT NULL DEFAULT '',
       recipient_email TEXT NOT NULL DEFAULT '',
       recipient_phone TEXT NOT NULL DEFAULT '',
       company_website TEXT NOT NULL DEFAULT '',
+      careers_url TEXT NOT NULL DEFAULT '',
+      contact_form_url TEXT NOT NULL DEFAULT '',
       contact_type TEXT NOT NULL DEFAULT 'manual',
+      discovery_status TEXT NOT NULL DEFAULT 'no_public_contact_found',
+      relevance_score INTEGER NOT NULL DEFAULT 0,
       contact_source_url TEXT NOT NULL DEFAULT '',
       contact_discovered_at TEXT,
       verification_status TEXT NOT NULL DEFAULT 'unverified',
@@ -230,6 +238,30 @@ export function getDb() {
       is_default INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS discovered_contacts (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      company TEXT NOT NULL,
+      company_normalized TEXT NOT NULL,
+      job_url TEXT NOT NULL DEFAULT '',
+      job_title TEXT NOT NULL DEFAULT '',
+      job_location TEXT NOT NULL DEFAULT '',
+      company_website TEXT NOT NULL DEFAULT '',
+      careers_url TEXT NOT NULL DEFAULT '',
+      contact_form_url TEXT NOT NULL DEFAULT '',
+      email TEXT NOT NULL DEFAULT '',
+      phone TEXT NOT NULL DEFAULT '',
+      contact_person_name TEXT NOT NULL DEFAULT '',
+      contact_designation TEXT NOT NULL DEFAULT '',
+      contact_type TEXT NOT NULL DEFAULT 'general_company_contact',
+      discovery_status TEXT NOT NULL DEFAULT 'no_public_contact_found',
+      relevance_score INTEGER NOT NULL DEFAULT 0,
+      source_url TEXT NOT NULL DEFAULT '',
+      verification_status TEXT NOT NULL DEFAULT 'not_found',
+      source_available INTEGER NOT NULL DEFAULT 1,
+      discovered_at TEXT NOT NULL,
+      last_checked_at TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS audit_events (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL,
@@ -238,6 +270,56 @@ export function getDb() {
       entity_id TEXT NOT NULL DEFAULT '',
       summary TEXT NOT NULL,
       meta_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS notifications (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'discovery',
+      title TEXT NOT NULL,
+      message TEXT NOT NULL DEFAULT '',
+      link_url TEXT NOT NULL DEFAULT '',
+      meta_json TEXT NOT NULL DEFAULT '{}',
+      is_read INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS discovery_schedules (
+      user_id TEXT PRIMARY KEY,
+      enabled INTEGER NOT NULL DEFAULT 0,
+      interval_minutes INTEGER NOT NULL DEFAULT 60,
+      min_match_score INTEGER NOT NULL DEFAULT 40,
+      preferred_query TEXT NOT NULL DEFAULT '',
+      work_mode TEXT NOT NULL DEFAULT '',
+      location TEXT NOT NULL DEFAULT '',
+      last_run_at TEXT,
+      next_run_at TEXT,
+      last_status TEXT NOT NULL DEFAULT 'idle',
+      last_found_count INTEGER NOT NULL DEFAULT 0,
+      daily_runs_count INTEGER NOT NULL DEFAULT 0,
+      daily_runs_date TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS discovery_jobs (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'queued',
+      query TEXT NOT NULL DEFAULT '',
+      total_sources INTEGER NOT NULL DEFAULT 0,
+      processed_sources INTEGER NOT NULL DEFAULT 0,
+      found_count INTEGER NOT NULL DEFAULT 0,
+      queued_count INTEGER NOT NULL DEFAULT 0,
+      skipped_count INTEGER NOT NULL DEFAULT 0,
+      errors_json TEXT NOT NULL DEFAULT '[]',
+      result_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS search_cache (
+      cache_key TEXT PRIMARY KEY,
+      query TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT 'web',
+      payload_json TEXT NOT NULL DEFAULT '[]',
+      expires_at TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
   `);
@@ -250,9 +332,37 @@ export function getDb() {
   ensureColumns(db, 'resumes', [['user_id', 'TEXT']]);
   ensureColumns(db, 'agent_settings', [['groq_api_key', "TEXT NOT NULL DEFAULT ''"]]);
   ensureColumns(db, 'agent_runs', [['cancelled', 'INTEGER NOT NULL DEFAULT 0']]);
-  ensureColumns(db, 'outreach_items', [
+  ensureColumns(db, 'jobs', [
     ['company_website', "TEXT NOT NULL DEFAULT ''"],
+    ['industry', "TEXT NOT NULL DEFAULT ''"],
+    ['careers_url', "TEXT NOT NULL DEFAULT ''"],
+    ['work_mode', "TEXT NOT NULL DEFAULT ''"],
+    ['cover_letter', "TEXT NOT NULL DEFAULT ''"],
+    ['saved', 'INTEGER NOT NULL DEFAULT 0'],
+    ['applied_at', 'TEXT'],
+    ['recipient_email', "TEXT NOT NULL DEFAULT ''"],
+    ['recipient_phone', "TEXT NOT NULL DEFAULT ''"],
+    ['recruiter_name', "TEXT NOT NULL DEFAULT ''"],
+    ['contact_type', "TEXT NOT NULL DEFAULT 'none'"],
+    ['contact_source_url', "TEXT NOT NULL DEFAULT ''"],
+    ['discovery_status', "TEXT NOT NULL DEFAULT 'no_public_contact_found'"],
+    ['relevance_score', 'INTEGER NOT NULL DEFAULT 0'],
+    ['missing_skills_json', "TEXT NOT NULL DEFAULT '[]'"],
+    ['contact_form_url', "TEXT NOT NULL DEFAULT ''"],
+    ['outreach_id', "TEXT NOT NULL DEFAULT ''"],
+    ['resume_id', "TEXT NOT NULL DEFAULT ''"],
+  ]);
+  ensureColumns(db, 'outreach_items', [
+    ['location', "TEXT NOT NULL DEFAULT ''"],
+    ['jd_text', "TEXT NOT NULL DEFAULT ''"],
+    ['recruiter_designation', "TEXT NOT NULL DEFAULT ''"],
+    ['application_method', "TEXT NOT NULL DEFAULT ''"],
+    ['company_website', "TEXT NOT NULL DEFAULT ''"],
+    ['careers_url', "TEXT NOT NULL DEFAULT ''"],
+    ['contact_form_url', "TEXT NOT NULL DEFAULT ''"],
     ['contact_type', "TEXT NOT NULL DEFAULT 'manual'"],
+    ['discovery_status', "TEXT NOT NULL DEFAULT 'no_public_contact_found'"],
+    ['relevance_score', 'INTEGER NOT NULL DEFAULT 0'],
     ['contact_source_url', "TEXT NOT NULL DEFAULT ''"],
     ['contact_discovered_at', 'TEXT'],
     ['verification_status', "TEXT NOT NULL DEFAULT 'unverified'"],

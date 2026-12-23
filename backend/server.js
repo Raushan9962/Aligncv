@@ -8,11 +8,13 @@ if (fs.existsSync(envPath) && typeof process.loadEnvFile === 'function') {
 }
 
 const { createApp } = await import('./src/server.js');
+const { startDiscoveryScheduler } = await import('./src/services/discoveryService.js');
 
 const port = Number(process.env.PORT || 8000);
 const host = process.env.HOST || '127.0.0.1';
 const app = createApp();
 
 app.listen(port, host, () => {
+  startDiscoveryScheduler();
   console.log(`AlignCV Express.js API listening at http://${host}:${port}`);
 });

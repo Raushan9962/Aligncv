@@ -7,10 +7,13 @@ import {
   Copy,
   ExternalLink,
   FileText,
+  Globe,
   Mail,
+  MapPin,
   MessageSquare,
   Phone,
   Plus,
+  Radar,
   RefreshCw,
   Save,
   Search,
@@ -26,13 +29,13 @@ import Button from '../components/common/Button.jsx';
 import { Field, TextareaField } from '../components/common/Field.jsx';
 import StatCard from '../components/common/StatCard.jsx';
 import { api } from '../services/api.js';
-import { formatDate } from '../utils/helpers.js';
+import { formatDate, initials } from '../utils/helpers.js';
 import { normalizePhoneDigits } from '../utils/resumeTailor.js';
 
 const STATUS_META = {
   pending_review: { label: 'Ready to Review', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
   approved: { label: 'Approved for Batch', cls: 'bg-indigo-50 text-indigo-700 border-indigo-200' },
-  sent: { label: 'Sent · Awaiting Reply', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  sent: { label: 'Sent / Applied', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
   followed_up: { label: 'Followed Up', cls: 'bg-violet-50 text-violet-700 border-violet-200' },
   responded: { label: 'Responded', cls: 'bg-sky-50 text-sky-700 border-sky-200' },
   interview_scheduled: { label: 'Interview Scheduled', cls: 'bg-teal-50 text-teal-800 border-teal-200' },
@@ -43,10 +46,25 @@ const STATUS_META = {
 };
 
 const CONTACT_META = {
-  job_specific: { label: 'Job-Specific Contact', cls: 'bg-emerald-50 text-emerald-700' },
-  general_company: { label: 'General Company Contact', cls: 'bg-sky-50 text-sky-700' },
+  job_specific_recruiter: { label: 'Job-Specific Recruiter', cls: 'bg-emerald-50 text-emerald-700' },
+  job_specific: { label: 'Job-Specific Recruiter', cls: 'bg-emerald-50 text-emerald-700' },
+  recruitment_team: { label: 'Recruitment Team', cls: 'bg-teal-50 text-teal-700' },
+  hr_department: { label: 'HR Department', cls: 'bg-sky-50 text-sky-700' },
+  careers_department: { label: 'Careers Department', cls: 'bg-indigo-50 text-indigo-700' },
+  general_company_contact: { label: 'General Company Contact', cls: 'bg-slate-100 text-slate-700' },
+  general_company: { label: 'General Company Contact', cls: 'bg-slate-100 text-slate-700' },
   manual: { label: 'Manual Entry', cls: 'bg-slate-100 text-slate-600' },
-  not_found: { label: 'No Direct Contact Found', cls: 'bg-amber-50 text-amber-700' },
+  none: { label: 'No Direct Contact', cls: 'bg-amber-50 text-amber-700' },
+  not_found: { label: 'No Direct Contact', cls: 'bg-amber-50 text-amber-700' },
+};
+
+const DISCOVERY_STATUS_META = {
+  job_specific_contact_found: { label: 'Job-specific contact found', cls: 'bg-emerald-50 text-emerald-700' },
+  recruitment_email_found: { label: 'Recruitment email found', cls: 'bg-sky-50 text-sky-700' },
+  general_company_email_found: { label: 'General company email found', cls: 'bg-slate-100 text-slate-700' },
+  contact_form_available: { label: 'Contact form available', cls: 'bg-violet-50 text-violet-700' },
+  application_link_only: { label: 'Application link only', cls: 'bg-amber-50 text-amber-700' },
+  no_public_contact_found: { label: 'No public contact found', cls: 'bg-rose-50 text-rose-700' },
 };
 
 function buildWhatsappUrl(phone, text) {
@@ -75,6 +93,9 @@ function OutreachItemCard({
   onDelete,
   onMarkStatus,
   onOpenResume,
+  onFindContact,
+  onRefreshContact,
+  onRegenerateEmail,
 }) {
   const [expanded, setExpanded] = useState(item.status === 'pending_review' || item.status === 'approved' || item.status === 'failed' || item.status === 'uncertain');
   const [tab, setTab] = useState('email');
@@ -119,6 +140,8 @@ function OutreachItemCard({
 
   const badge = STATUS_META[item.status] || STATUS_META.pending_review;
   const contactBadge = CONTACT_META[item.contactType] || CONTACT_META.manual;
+  const discoveryBadge = DISCOVERY_STATUS_META[item.discoveryStatus] || DISCOVERY_STATUS_META.no_public_contact_found;
+  const applyTargetUrl = item.contactFormUrl || item.careersUrl || item.companyWebsite || item.jobUrl;
   const isBusy = busyId === item.id;
 
   const copyText = async (key, value) => {
@@ -162,11 +185,17 @@ function OutreachItemCard({
           />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
+              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#e8eee8] text-[10px] font-bold text-[#304a39]">
+                {initials(item.company || item.title)}
+              </span>
               <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${badge.cls}`}>
                 {badge.label}
               </span>
               <span className={`rounded-full px-2.5 py-0.5 text-[9px] font-semibold ${contactBadge.cls}`}>
-                {contactBadge.label} · {item.verificationStatus || 'unverified'}
+                {contactBadge.label}{item.relevanceScore ? ` · ${item.relevanceScore}%` : ''}
+              </span>
+              <span className={`rounded-full px-2.5 py-0.5 text-[9px] font-semibold ${discoveryBadge.cls}`}>
+                {discoveryBadge.label}
               </span>
               {item.isFollowUpDue && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-semibold text-amber-800">
@@ -194,12 +223,26 @@ function OutreachItemCard({
             </h3>
 
             <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
+              {item.location && (
+                <span className="inline-flex items-center gap-1 text-slate-600">
+                  <MapPin size={12} className="text-slate-400" /> {item.location}
+                </span>
+              )}
               <span className="inline-flex items-center gap-1">
                 <Mail size={12} className="text-slate-400" />
                 {form.recipientEmail ? (
-                  <strong className="font-semibold text-slate-700">{form.recipientEmail}</strong>
+                  <>
+                    <strong className="font-semibold text-slate-700">{form.recipientEmail}</strong>
+                    <button
+                      type="button"
+                      onClick={() => copyText('top-email', form.recipientEmail)}
+                      className="ml-1 text-[10px] font-semibold text-violet-600 hover:underline"
+                    >
+                      {copiedKey === 'top-email' ? 'Copied' : 'Copy Email'}
+                    </button>
+                  </>
                 ) : (
-                  <span className="italic text-amber-600">No recruiter email found — apply via job link</span>
+                  <span className="italic text-amber-600">No direct email — use website / contact form / application link</span>
                 )}
               </span>
               <span className="inline-flex items-center gap-1">
@@ -210,18 +253,53 @@ function OutreachItemCard({
                   <span className="text-slate-400">No phone</span>
                 )}
               </span>
-              {form.recruiterName && <span>Recruiter: {form.recruiterName}</span>}
+              {form.recruiterName && (
+                <span>
+                  Recruiter: {form.recruiterName}
+                  {item.recruiterDesignation ? ` (${item.recruiterDesignation})` : ''}
+                </span>
+              )}
+            </div>
+
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px]">
               {item.jobUrl && (
-                <a href={item.jobUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-violet-600 hover:underline">
-                  Official job post <ExternalLink size={11} />
+                <a href={item.jobUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-semibold text-violet-600 hover:underline">
+                  Job Posting <ExternalLink size={11} />
+                </a>
+              )}
+              {item.companyWebsite && (
+                <a href={item.companyWebsite} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-semibold text-slate-700 hover:underline">
+                  <Globe size={11} /> Official Website <ExternalLink size={10} />
+                </a>
+              )}
+              {item.contactFormUrl && (
+                <a href={item.contactFormUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-semibold text-sky-700 hover:underline">
+                  Contact Form <ExternalLink size={10} />
                 </a>
               )}
               {item.contactSourceUrl && (
                 <a href={item.contactSourceUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-slate-500 hover:underline">
-                  Contact source <ExternalLink size={11} />
+                  View Contact Source <ExternalLink size={10} />
                 </a>
               )}
+              {applyTargetUrl && (
+                <a href={applyTargetUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:underline">
+                  Apply on Company Website <ExternalLink size={10} />
+                </a>
+              )}
+              <span className="text-slate-400">
+                Verification: {item.verificationStatus || 'not_found'} (format checked; delivery depends on MX)
+              </span>
             </div>
+
+            {item.jdText && (
+              <details className="mt-1.5 text-[10px] text-slate-500">
+                <summary className="cursor-pointer font-semibold text-slate-600 hover:text-slate-800">View Extracted Job Description</summary>
+                <p className="mt-1 whitespace-pre-wrap rounded-lg border border-slate-100 bg-slate-50 p-2.5 text-[10px] leading-5 text-slate-600">
+                  {item.jdText.slice(0, 1200)}{item.jdText.length > 1200 ? '…' : ''}
+                </p>
+              </details>
+            )}
 
             {(item.sentAt || item.contactDiscoveredAt || item.respondedAt) && (
               <p className="mt-1 text-[10px] text-slate-400">
@@ -240,9 +318,26 @@ function OutreachItemCard({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={Radar}
+            onClick={() => (form.recipientEmail ? onRefreshContact(item.id) : onFindContact(item.id))}
+            disabled={isBusy}
+          >
+            {form.recipientEmail ? 'Refresh Contact' : 'Find Contact'}
+          </Button>
+          <Button variant="secondary" size="sm" icon={Sparkles} onClick={() => onRegenerateEmail(item.id)} disabled={isBusy}>
+            Generate Email
+          </Button>
           {item.resumeId && (
             <Button variant="secondary" size="sm" icon={FileText} onClick={() => onOpenResume(item.resumeId)}>
               Resume
+            </Button>
+          )}
+          {item.status !== 'sent' && (
+            <Button variant="secondary" size="sm" icon={Check} onClick={() => onMarkStatus(item.id, 'sent')} disabled={isBusy}>
+              Mark Applied
             </Button>
           )}
           <select
@@ -517,6 +612,7 @@ export default function OutreachPage({ backendStatus, onOpenResumeById, onQueueC
   const [uploadingCustom, setUploadingCustom] = useState(false);
   const customFileRef = useRef(null);
   const [latestBatch, setLatestBatch] = useState(null);
+  const [contactJob, setContactJob] = useState(null);
   const [selectedIds, setSelectedIds] = useState(new Set());
   const [loading, setLoading] = useState(true);
   const [sendingAll, setSendingAll] = useState(false);
@@ -739,6 +835,77 @@ export default function OutreachPage({ backendStatus, onOpenResumeById, onQueueC
     }
   };
 
+  const handleFindContact = async (id) => {
+    setBusyId(id);
+    try {
+      const res = await api.discoverOutreachContact(id);
+      await loadOutreach();
+      notify(
+        res.item?.recipientEmail
+          ? `Found public contact: ${res.item.recipientEmail} (${res.discovery?.discoveryStatus})`
+          : `Contact check complete: ${res.discovery?.discoveryStatus || 'no public email'}`,
+      );
+    } catch (error) {
+      notify(error.message || 'Contact discovery failed.', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRefreshContact = async (id) => {
+    setBusyId(id);
+    try {
+      const res = await api.refreshOutreachContact(id);
+      await loadOutreach();
+      notify(
+        res.item?.recipientEmail
+          ? `Refreshed contact: ${res.item.recipientEmail} (${res.discovery?.discoveryStatus})`
+          : `Refresh complete: ${res.discovery?.discoveryStatus || 'no public email found'}`,
+      );
+    } catch (error) {
+      notify(error.message || 'Contact refresh failed.', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRegenerateEmail = async (id) => {
+    setBusyId(id);
+    try {
+      await api.generateOutreachEmail(id);
+      await loadOutreach();
+      notify('Regenerated personalized interview email from your Master Profile.');
+    } catch (error) {
+      notify(error.message || 'Could not regenerate email.', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDiscoverContactsBatch = async () => {
+    try {
+      const targetIds = selectedIds.size ? Array.from(selectedIds) : [];
+      const res = await api.startBatchContactDiscovery({ ids: targetIds });
+      setContactJob(res.job);
+      notify(`Background contact discovery started for ${res.job.total} jobs…`);
+      const timer = window.setInterval(async () => {
+        try {
+          const poll = await api.getContactDiscoveryJob(res.job.id);
+          setContactJob(poll.job);
+          if (poll.job.status === 'completed') {
+            window.clearInterval(timer);
+            await loadOutreach();
+            notify(`Contact discovery complete: found contacts for ${poll.job.contactsFound}/${poll.job.total} jobs.`);
+          }
+        } catch {
+          window.clearInterval(timer);
+        }
+      }, 1500);
+    } catch (error) {
+      notify(error.message || 'Could not start contact discovery.', 'error');
+    }
+  };
+
   const handleQuickAdd = async (e) => {
     e.preventDefault();
     if (!quickForm.recipientEmail.trim() && !quickForm.recipientPhone.trim()) {
@@ -772,6 +939,9 @@ export default function OutreachPage({ backendStatus, onOpenResumeById, onQueueC
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="secondary" size="sm" icon={Plus} onClick={() => setShowQuickAdd((s) => !s)}>
             Add Recruiter
+          </Button>
+          <Button variant="secondary" size="sm" icon={Radar} onClick={handleDiscoverContactsBatch} disabled={loading || contactJob?.status === 'running'}>
+            {contactJob?.status === 'running' ? `Scanning (${contactJob.processed}/${contactJob.total})` : 'Find Contacts Batch'}
           </Button>
           <Button variant="secondary" size="sm" onClick={handleSelectReady}>
             Select Ready
@@ -956,6 +1126,9 @@ export default function OutreachPage({ backendStatus, onOpenResumeById, onQueueC
               onDelete={handleDelete}
               onMarkStatus={handleMarkStatus}
               onOpenResume={onOpenResumeById}
+              onFindContact={handleFindContact}
+              onRefreshContact={handleRefreshContact}
+              onRegenerateEmail={handleRegenerateEmail}
             />
           ))}
         </div>

@@ -1,20 +1,32 @@
-import { getDb } from '../config/database.js';
+import { utcNow } from '../config/database.js';
+import {
+  getDiscoveryJobForUser,
+  getDiscoveryScheduleForUser,
+  listDiscoveryJobsForUser,
+  listNotificationsForUser,
+  markNotificationRead,
+  upsertDiscoveryScheduleForUser,
+} from '../models/discoveryModel.js';
 import { getProfileByUserId } from '../models/profileModel.js';
 import {
+  getJobByIdForUser,
   getUserSourceConfig,
   listAuditEventsByUserId,
-  listJobsForUser,
+  listJobsPaginatedForUser,
   markJobExpiredForUser,
   PORTAL_CAPABILITIES,
   recordAuditEvent,
+  toggleSaveJobForUser,
+  updateJobFieldsForUser,
   upsertJobForUser,
   upsertUserSourceConfig,
 } from '../models/sourceJobModel.js';
 import { executeCareerAgent } from '../services/agentService.js';
+import { generateJobCoverLetter, startDiscoveryBackgroundJob } from '../services/discoveryService.js';
 
 export function getSources(req, res) {
   const config = getUserSourceConfig(req.user.id);
-  res.json({ config, capabilities: PORTAL_CAPABILITIES });
+  res.json({ config, portals: PORTAL_CAPABILITIES, capabilities: PORTAL_CAPABILITIES });
 }
 
 export function saveSources(req, res) {
@@ -23,75 +35,208 @@ export function saveSources(req, res) {
     eventType: 'sources_updated',
     summary: `Updated job discovery sources (${config.sources.length} enabled)`,
   });
-  res.json({ config, capabilities: PORTAL_CAPABILITIES });
+  res.json({ config, portals: PORTAL_CAPABILITIES, capabilities: PORTAL_CAPABILITIES });
 }
 
 export function listJobs(req, res) {
-  const jobs = listJobsForUser(req.user.id, {
+  const result = listJobsPaginatedForUser(req.user.id, {
     q: req.query?.q,
-    skill: req.query?.skill,
+    skill: req.query?.skill || req.query?.skills,
     location: req.query?.location,
     source: req.query?.source,
     employmentType: req.query?.employmentType,
+    workMode: req.query?.workMode,
+    experience: req.query?.experience,
+    status: req.query?.status,
+    minScore: req.query?.minScore,
+    savedOnly: req.query?.savedOnly === '1' || req.query?.savedOnly === 'true',
+    hideExpired: req.query?.hideExpired === '1' || req.query?.hideExpired === 'true',
     postedWithinDays: req.query?.postedWithinDays,
-    hideExpired: req.query?.hideExpired === 'true',
+    page: req.query?.page,
+    limit: req.query?.limit,
   });
-  res.json({ jobs });
+  res.json(result);
 }
 
 export function markJobExpired(req, res) {
-  const isExpired = req.body?.isExpired !== undefined ? Boolean(req.body.isExpired) : true;
-  const updated = markJobExpiredForUser(req.params.id, req.user.id, isExpired);
-  if (!updated) {
+  const job = markJobExpiredForUser(req.params.id, req.user.id, req.body?.isExpired ?? true);
+  if (!job) {
     res.status(404).json({ detail: 'Job not found' });
     return;
   }
-  res.json({ job: updated });
+  res.json({ job });
+}
+
+export function toggleSaveJob(req, res) {
+  const job = toggleSaveJobForUser(req.params.id, req.user.id, req.body?.saved);
+  if (!job) {
+    res.status(404).json({ detail: 'Job not found' });
+    return;
+  }
+  res.json({ job });
+}
+
+export function updateJobStatus(req, res) {
+  const status = String(req.body?.status || '').trim().toLowerCase();
+  if (!['discovered', 'matched', 'queued', 'applied', 'skipped'].includes(status)) {
+    res.status(422).json({ detail: 'Invalid job status' });
+    return;
+  }
+  const patch = { status };
+  if (status === 'applied') patch.appliedAt = utcNow();
+  const job = updateJobFieldsForUser(req.params.id, req.user.id, patch);
+  if (!job) {
+    res.status(404).json({ detail: 'Job not found' });
+    return;
+  }
+  recordAuditEvent(req.user.id, {
+    eventType: 'job_status_updated',
+    entityType: 'job',
+    entityId: job.id,
+    summary: `Marked ${job.title}${job.company ? ` at ${job.company}` : ''} as ${status}`,
+  });
+  res.json({ job });
+}
+
+export function createJobCoverLetter(req, res) {
+  const existingJob = getJobByIdForUser(req.params.id, req.user.id);
+  if (!existingJob) {
+    res.status(404).json({ detail: 'Job not found' });
+    return;
+  }
+  const storedProfile = getProfileByUserId(req.user.id);
+  const profile = storedProfile?.profile;
+  if (!profile) {
+    res.status(422).json({ detail: 'Save your Master Profile first before generating a cover letter.' });
+    return;
+  }
+  const updated = generateJobCoverLetter({
+    userId: req.user.id,
+    jobId: req.params.id,
+    profile,
+    recruiterName: String(req.body?.recruiterName || ''),
+  });
+  res.json({ job: updated, coverLetter: updated.coverLetter });
 }
 
 export async function queueDiscoveredJob(req, res, next) {
   try {
-    const jobRow = getDb().prepare('SELECT * FROM jobs WHERE id = ? AND user_id = ?').get(req.params.id, req.user.id);
-    if (!jobRow) {
-      res.status(404).json({ detail: 'Job not found' });
+    const job = getJobByIdForUser(req.params.id, req.user.id);
+    if (!job) {
+      res.status(404).json({ detail: 'Discovered job not found' });
       return;
     }
     const storedProfile = getProfileByUserId(req.user.id);
     if (!storedProfile?.profile) {
-      res.status(422).json({ detail: 'Save your Master Profile first.' });
+      res.status(422).json({ detail: 'Save your Master Profile first' });
       return;
     }
     const result = await executeCareerAgent({
       userId: req.user.id,
       profile: storedProfile.profile,
-      title: jobRow.title,
-      company: jobRow.company,
-      jdText: jobRow.jd_text,
-      jobUrl: jobRow.job_url,
-      platform: jobRow.source,
-      forceCreate: true,
+      title: job.title,
+      company: job.company,
+      location: job.location,
+      jdText: job.jdText,
+      jobUrl: job.jobUrl,
+      platform: job.source,
+      companyWebsite: job.companyWebsite,
+      recipientEmail: job.recipientEmail,
+      recipientPhone: job.recipientPhone,
+      recruiterName: job.recruiterName,
+      forceCreate: Boolean(req.body?.forceCreate ?? true),
       autoSendOverride: false,
-      skipEnrichment: Boolean(req.body?.skipEnrichment),
     });
-    upsertJobForUser(req.user.id, {
-      id: jobRow.id,
-      source: jobRow.source,
-      externalId: jobRow.external_id,
-      jobUrl: jobRow.job_url,
-      applicationUrl: jobRow.application_url,
-      title: jobRow.title,
-      company: jobRow.company,
-      location: jobRow.location,
-      salary: jobRow.salary,
-      employmentType: jobRow.employment_type,
-      experienceReq: jobRow.experience_req,
-      jdText: jobRow.jd_text,
+    const updatedJob = upsertJobForUser(req.user.id, {
+      ...job,
       status: 'queued',
+      outreachId: result.outreachItem?.id || job.outreachId || '',
+      resumeId: result.record?.id || job.resumeId || '',
+      recipientEmail: result.emailDraft?.to || job.recipientEmail || '',
+      recipientPhone: result.emailDraft?.phone || job.recipientPhone || '',
+      recruiterName: result.emailDraft?.recruiterName || job.recruiterName || '',
+      companyWebsite: result.emailDraft?.companyWebsite || job.companyWebsite || '',
+      careersUrl: result.outreachItem?.careersUrl || job.careersUrl || '',
+      contactFormUrl: result.outreachItem?.contactFormUrl || job.contactFormUrl || '',
+      contactType: result.outreachItem?.contactType || job.contactType || 'none',
+      contactSourceUrl: result.outreachItem?.contactSourceUrl || job.contactSourceUrl || '',
+      discoveryStatus: result.outreachItem?.discoveryStatus || job.discoveryStatus || 'no_public_contact_found',
+      relevanceScore: result.outreachItem?.relevanceScore ?? job.relevanceScore ?? 0,
     });
-    res.json(result);
-  } catch (error) {
-    next(error);
+    res.json({ ...result, job: updatedJob });
+  } catch (err) {
+    next(err);
   }
+}
+
+export function startBackgroundDiscovery(req, res, next) {
+  try {
+    const storedProfile = getProfileByUserId(req.user.id);
+    const profile =
+      req.body?.profile && typeof req.body.profile === 'object' && !Array.isArray(req.body.profile)
+        ? req.body.profile
+        : storedProfile?.profile;
+    if (!profile || typeof profile !== 'object') {
+      res.status(422).json({ detail: 'Save your Master Profile first before discovering matching jobs.' });
+      return;
+    }
+    const job = startDiscoveryBackgroundJob({
+      userId: req.user.id,
+      profile,
+      query: String(req.body?.query || '').slice(0, 200),
+      filters: req.body?.filters && typeof req.body.filters === 'object' ? req.body.filters : {},
+      maxJobs: Number(req.body?.maxJobs || 6),
+      queueToOutreach: req.body?.queueToOutreach !== undefined ? Boolean(req.body.queueToOutreach) : true,
+      companyUrls: Array.isArray(req.body?.companyUrls) ? req.body.companyUrls.slice(0, 6) : [],
+      includeWebDiscovery: req.body?.includeWebDiscovery !== undefined ? Boolean(req.body.includeWebDiscovery) : true,
+    });
+    res.status(202).json({ job });
+  } catch (err) {
+    if (err?.status === 429) {
+      res.status(429).json({ detail: err.message });
+      return;
+    }
+    next(err);
+  }
+}
+
+export function getBackgroundDiscoveryStatus(req, res) {
+  const job = getDiscoveryJobForUser(req.params.jobId, req.user.id);
+  if (!job) {
+    res.status(404).json({ detail: 'Discovery job not found' });
+    return;
+  }
+  res.json({ job });
+}
+
+export function listBackgroundDiscoveryJobs(req, res) {
+  res.json({ jobs: listDiscoveryJobsForUser(req.user.id, 10) });
+}
+
+export function getDiscoverySchedule(req, res) {
+  res.json({ schedule: getDiscoveryScheduleForUser(req.user.id) });
+}
+
+export function saveDiscoverySchedule(req, res) {
+  const schedule = upsertDiscoveryScheduleForUser(req.user.id, req.body || {});
+  recordAuditEvent(req.user.id, {
+    eventType: 'discovery_schedule_updated',
+    summary: `Auto-discovery ${schedule.enabled ? 'enabled' : 'disabled'} (${schedule.intervalMinutes}m, min score ${schedule.minMatchScore}%)`,
+  });
+  res.json({ schedule });
+}
+
+export function getNotifications(req, res) {
+  res.json(listNotificationsForUser(req.user.id, req.query?.limit || 30));
+}
+
+export function readNotification(req, res) {
+  const out = markNotificationRead(req.params.id, req.user.id);
+  if (!out.ok && req.params.id !== 'all') {
+    res.status(404).json({ detail: 'Notification not found' });
+    return;
+  }
+  res.json({ ok: true });
 }
 
 export function listAuditEvents(req, res) {

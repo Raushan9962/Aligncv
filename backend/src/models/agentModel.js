@@ -7,7 +7,7 @@ const DEFAULT_SETTINGS = {
   openaiApiKey: '',
   groqApiKey: '',
   model: '',
-  autoPilot: true,
+  autoPilot: false,
   minMatchScore: 1,
   onlyMatchedSkills: true,
   smtpHost: 'smtp.gmail.com',

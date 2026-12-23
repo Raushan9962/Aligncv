@@ -205,6 +205,17 @@
       '.jobs-poster__name',
       '.hirer-card__hirer-information a',
     ]);
+    const recruiterDesignation = textFromSelectors([
+      '.hirer-card__hirer-information .text-body-small',
+      '.hirer-card__hirer-information .hirer-card__connection-degree',
+      '.jobs-poster__headline',
+    ]);
+    const location = textFromSelectors([
+      '.job-details-jobs-unified-top-card__primary-description-container .tvm__text',
+      '.job-details-jobs-unified-top-card__bullet',
+      '.jobs-unified-top-card__bullet',
+      '.topcard__flavor--bullet',
+    ]);
     const companyInfo = textFromSelectors(
       [
         '.jobs-company__company-description',
@@ -212,7 +223,7 @@
       ],
       25,
     );
-    return { title, company, jdText, recruiterName, companyInfo };
+    return { title, company, location, jdText, recruiterName, recruiterDesignation, companyInfo };
   };
 
   const extractNaukri = () => {
@@ -249,6 +260,11 @@
       '[class*="recruiter-name"]',
       '[class*="hr-name"]',
     ]);
+    const location = textFromSelectors([
+      '[class*="jhc__location"]',
+      '[class*="jd-header-loc"]',
+      '.loc',
+    ]);
     const companyInfo = textFromSelectors(
       [
         'section[class*="about-company"]',
@@ -257,7 +273,7 @@
       ],
       25,
     );
-    return { title, company, jdText, recruiterName, companyInfo };
+    return { title, company, location, jdText, recruiterName, recruiterDesignation: '', companyInfo };
   };
 
   const extractIndeed = () => {
@@ -286,6 +302,11 @@
       ],
       60,
     );
+    const location = textFromSelectors([
+      '[data-testid="inlineHeader-companyLocation"]',
+      '[data-testid="job-location"]',
+      '.jobsearch-JobInfoHeader-subtitle',
+    ]);
     const companyInfo = textFromSelectors(
       [
         '[data-testid="companyInfo-description"]',
@@ -293,7 +314,7 @@
       ],
       25,
     );
-    return { title: title.replace(/\s*-\s*job post$/i, '').trim(), company, jdText, recruiterName: '', companyInfo };
+    return { title: title.replace(/\s*-\s*job post$/i, '').trim(), company, location, jdText, recruiterName: '', recruiterDesignation: '', companyInfo };
   };
 
   const JOB_PAGE_SIGNAL_RE = /\b(hiring|responsibilities|requirements|qualifications|experience|skills|apply now|full stack|developer|engineer|analyst|manager|designer|recruiter|job description|what you'll do)\b/i;
@@ -382,11 +403,18 @@
       data.recruiterName ||
       (data.jdText.match(/(?:[Rr]ecruiter|[Hh]iring\s+[Mm]anager|[Cc]ontact\s+[Pp]erson|[Pp]osted\s+[Bb]y|[Rr]each\s+[Oo]ut\s+[Tt]o)[ \t]*[:\-][ \t]*([A-Z][a-z]+(?:[ \t]+[A-Z][a-z]+){0,2})/)?.[1] || '');
 
+    const applicationMethod = contacts.recipientEmail
+      ? 'direct_email'
+      : contacts.companyWebsite
+        ? 'company_ats'
+        : 'portal_apply';
+
     return {
       platform,
       url,
       title: clean(data.title).slice(0, 200),
       company: clean(data.company).slice(0, 150),
+      location: clean(data.location || '').slice(0, 120),
       jdText: clean(data.jdText).slice(0, 25000),
       recipientEmail: contacts.recipientEmail,
       companyEmails: contacts.companyEmails,
@@ -394,6 +422,8 @@
       companyPhones: contacts.companyPhones,
       companyWebsite: contacts.companyWebsite,
       recruiterName: clean(recruiterFromJd).slice(0, 120),
+      recruiterDesignation: clean(data.recruiterDesignation || '').slice(0, 120),
+      applicationMethod,
       companyInfo: clean(data.companyInfo).slice(0, 600),
       isJobDetected: Boolean(clean(data.jdText).length >= 60),
     };

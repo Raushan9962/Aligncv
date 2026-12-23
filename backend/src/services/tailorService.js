@@ -165,11 +165,31 @@ export function analyzeJobDescription(profile = {}, rawJdText = '', opts = {}) {
   const prefLoc = normalize(profile?.personal?.preferredLocations || profile?.personal?.location || '');
   const prefMode = normalize(profile?.personal?.workMode || '');
   const jdLower = normalize(jdText);
+  const detectedWorkMode = /\bhybrid\b/.test(jdLower)
+    ? 'hybrid'
+    : /\bremote\b|\bwork from home\b|\bwfh\b/.test(jdLower)
+      ? 'remote'
+      : /\bon[- ]?site\b|\bin[- ]?office\b|\bwfo\b/.test(jdLower)
+        ? 'onsite'
+        : '';
   const locHit =
     (prefMode && jdLower.includes(prefMode)) ||
     (prefLoc && prefLoc.split(',').some((p) => p.trim().length >= 3 && jdLower.includes(p.trim()))) ||
     jdLower.includes('remote');
   const locRatio = locHit ? 1 : 0;
+
+  const facts = extractJdFacts(jdText);
+  const expMatch = String(facts.experienceRequirement || '').match(/(\d+)/);
+  const reqYears = expMatch ? Number(expMatch[1]) : null;
+  const userYearsRaw = String(profile?.personal?.totalExperience || profile?.personal?.relevantExperience || '').match(/(\d+)/);
+  const userYears = userYearsRaw ? Number(userYearsRaw[1]) : Array.isArray(profile?.experience) ? profile.experience.length : 0;
+  const experienceScore =
+    reqYears === null ? null : reqYears === 0 || userYears >= reqYears ? 100 : Math.max(20, Math.round((userYears / reqYears) * 100));
+
+  const eduText = normalize((profile?.education || []).map((e) => `${e.degree || ''} ${e.field || ''} ${e.institution || ''}`).join(' '));
+  const jdMentionsEdu = /\bbachelor|b\.tech|b\.e\b|master|mca|bca|degree|computer science\b/i.test(jdText);
+  const educationScore = !jdMentionsEdu ? null : eduText.length >= 3 ? 100 : 30;
+  const workModeScore = !detectedWorkMode || !prefMode ? null : detectedWorkMode === prefMode ? 100 : 40;
 
   const weights = opts.weights || { skills: 70, role: 20, location: 10 };
   const wSum = (Number(weights.skills) || 70) + (Number(weights.role) || 20) + (Number(weights.location) || 10) || 100;
@@ -183,10 +203,16 @@ export function analyzeJobDescription(profile = {}, rawJdText = '', opts = {}) {
       )
     : 0;
   const score = Math.max(0, Math.min(100, matched.length === 0 ? 0 : weightedScore));
-  const facts = extractJdFacts(jdText);
   const recommendation = score >= 70 ? 'apply' : score >= 35 ? 'review' : 'skip';
+  const extraParts = [
+    experienceScore !== null ? `experience ${experienceScore}%` : null,
+    educationScore !== null ? `education ${educationScore}%` : null,
+    workModeScore !== null ? `work mode ${workModeScore}%` : null,
+  ]
+    .filter(Boolean)
+    .join('; ');
   const explanation = keywords.length
-    ? `${matched.length}/${keywords.length} skills matched (${Math.round(skillRatio * 100)}% skill overlap; role ${Math.round(roleRatio * 100)}%; location/mode ${locRatio * 100}%). Missing: ${missing.slice(0, 5).map((m) => m.label).join(', ') || 'none'}.`
+    ? `${matched.length}/${keywords.length} skills matched (${Math.round(skillRatio * 100)}% skill overlap; role ${Math.round(roleRatio * 100)}%; location/mode ${locRatio * 100}%${extraParts ? `; ${extraParts}` : ''}). Missing: ${missing.slice(0, 5).map((m) => m.label).join(', ') || 'none'}.`
     : 'No recognized skill keywords found in the job description.';
 
   return {
@@ -197,6 +223,10 @@ export function analyzeJobDescription(profile = {}, rawJdText = '', opts = {}) {
     skillScore: Math.round(skillRatio * 100),
     roleScore: Math.round(roleRatio * 100),
     locationScore: locRatio * 100,
+    experienceScore,
+    educationScore,
+    workModeScore,
+    detectedWorkMode,
     recommendation,
     explanation,
     facts,
@@ -691,11 +721,13 @@ export function buildApplicationEmail({
   analysis = null,
   title = '',
   company = '',
+  location = '',
   jdText = '',
   recipientEmail = '',
   recipientPhone = '',
   recruiterName = '',
   companyInfo = '',
+  contactType = '',
   jobUrl = '',
 } = {}) {
   const personal = profile.personal || {};
@@ -720,7 +752,8 @@ export function buildApplicationEmail({
   const topProject = (computedTailored?.projects || profile.projects || []).find((p) => p.name || p.description);
 
   const companyHook = String(companyInfo || extracted.summary || '').trim();
-  const roleClause = companyName ? `${targetRole} position at ${companyName}` : `${targetRole} position`;
+  const locationClause = String(location || '').trim() ? ` (${String(location).trim()})` : '';
+  const roleClause = companyName ? `${targetRole}${locationClause} position at ${companyName}` : `${targetRole}${locationClause} position`;
   const subject = `Interview Request: ${targetRole}${companyName ? ` — ${companyName}` : ''}${personal.name ? ` | ${personal.name}` : ''}`;
 
   const paragraphs = [
@@ -728,6 +761,13 @@ export function buildApplicationEmail({
     '',
     `I am reaching out to express my strong interest in the ${roleClause}${jobUrl ? ` (${jobUrl})` : ''}. With hands-on experience as ${personal.role ? `a ${personal.role}` : 'a developer'}${topRole?.company ? ` at ${topRole.company}` : ''}, I would love the opportunity to interview for this role.`,
   ];
+
+  if (contactType === 'general_company_contact' || (/^(info|contact|hello|support|admin|team|office)@/i.test(to) && !recruiterName)) {
+    paragraphs.push(
+      '',
+      `If your inbox manages general inquiries, please kindly forward this application to the relevant Hiring / Recruitment team handling the ${roleClause}.`,
+    );
+  }
 
   if (companyHook) {
     paragraphs.push('', `I am excited about ${companyName || 'your team'}'s work (${companyHook.slice(0, 180)}${companyHook.length > 180 ? '…' : ''}).`);
@@ -826,4 +866,86 @@ export function buildApplicationEmail({
     whatsappUrl,
     smsUrl,
   };
+}
+
+export function buildCoverLetter({
+  profile = {},
+  tailored = null,
+  analysis = null,
+  title = '',
+  company = '',
+  location = '',
+  jdText = '',
+  recruiterName = '',
+} = {}) {
+  const personal = profile.personal || {};
+  const computedAnalysis = analysis || analyzeJobDescription(profile, jdText, { title });
+  const targetRole = String(title || personal.role || 'Software Engineer').trim();
+  const companyName = String(company || '').trim();
+  const locText = String(location || '').trim();
+  const cleanRecruiter = String(recruiterName || '').trim();
+  const greetingName = cleanRecruiter && cleanRecruiter.length <= 50 ? cleanRecruiter : companyName ? `${companyName} Hiring Team` : 'Hiring Team';
+
+  const matchedSkills = Array.isArray(computedAnalysis?.matched)
+    ? computedAnalysis.matched.map((item) => item.label || item).filter(Boolean)
+    : [];
+  const fallbackSkills = Array.isArray(profile.skills) ? profile.skills.filter(Boolean) : [];
+  const skillsToHighlight = (matchedSkills.length ? matchedSkills : fallbackSkills).slice(0, 7);
+
+  const expList = Array.isArray(tailored?.experience) && tailored.experience.length
+    ? tailored.experience
+    : Array.isArray(profile.experience)
+      ? profile.experience
+      : [];
+  const topExp = expList[0];
+  const topProj = (Array.isArray(tailored?.projects) && tailored.projects.length ? tailored.projects : profile.projects || [])[0];
+  const edu = (Array.isArray(profile.education) ? profile.education : [])[0];
+
+  const expPhrase = personal.totalExperience
+    ? `${personal.totalExperience} of experience`
+    : topExp
+      ? `hands-on experience as ${topExp.role || personal.role || 'an engineer'}${topExp.company ? ` at ${topExp.company}` : ''}`
+      : 'hands-on engineering experience';
+
+  const paragraphs = [
+    `Dear ${greetingName},`,
+    '',
+    `I am writing to express my strong interest in the ${targetRole} position${companyName ? ` at ${companyName}` : ''}${locText ? ` (${locText})` : ''}. With ${expPhrase}${personal.currentCompany ? ` currently working with ${personal.currentCompany}` : ''}, I bring a verified track record of building reliable, production-ready software aligned directly with your requirements.`,
+    '',
+    skillsToHighlight.length
+      ? `My technical background covers ${skillsToHighlight.join(', ')}, allowing me to contribute quickly across both architecture and delivery.`
+      : 'My technical background aligns well with the responsibilities outlined in your job description.',
+  ];
+
+  if (topExp?.bullets?.length) {
+    paragraphs.push(
+      '',
+      `In my role as ${topExp.role || 'Developer'}${topExp.company ? ` at ${topExp.company}` : ''}, I ${String(topExp.bullets[0]).replace(/^[•\-\s]+/, '').replace(/\.$/, '')}.`,
+    );
+  }
+  if (topProj?.name && topProj?.description) {
+    paragraphs.push(
+      '',
+      `Additionally, my project ${topProj.name} demonstrates ${String(topProj.description).slice(0, 180).replace(/\.$/, '')}.`,
+    );
+  }
+  if (edu?.degree || edu?.institution) {
+    paragraphs.push(
+      '',
+      `I hold ${[edu.degree, edu.field].filter(Boolean).join(' in ') || 'academic training'}${edu.institution ? ` from ${edu.institution}` : ''}${personal.noticePeriod ? `, and my current notice period is ${personal.noticePeriod}` : ''}.`,
+    );
+  }
+
+  paragraphs.push(
+    '',
+    `Thank you for considering my application${companyName ? ` to ${companyName}` : ''}. I would welcome the opportunity to discuss how my verified skills and project experience can support your engineering goals.`,
+    '',
+    'Sincerely,',
+    personal.name || 'Candidate',
+    [personal.role, personal.email, personal.phone, personal.linkedin || personal.github || personal.portfolio]
+      .filter(Boolean)
+      .join(' | '),
+  );
+
+  return paragraphs.filter((line, idx, arr) => !(line === '' && arr[idx - 1] === '')).join('\n');
 }

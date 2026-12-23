@@ -170,6 +170,9 @@
         recipientEmail: state.job.recipientEmail,
         recipientPhone: state.job.recipientPhone,
         recruiterName: state.job.recruiterName,
+        recruiterDesignation: state.job.recruiterDesignation || '',
+        location: state.job.location || '',
+        applicationMethod: state.job.applicationMethod || '',
         companyInfo: state.job.companyInfo,
         companyWebsite: state.job.companyWebsite,
         savedId: state.savedRecord?.id,
@@ -680,6 +683,9 @@
           recipientEmail: state.job.recipientEmail,
           recipientPhone: state.job.recipientPhone,
           recruiterName: state.job.recruiterName,
+          recruiterDesignation: state.job.recruiterDesignation || '',
+          location: state.job.location || '',
+          applicationMethod: state.job.applicationMethod || '',
           companyInfo: state.job.companyInfo,
           companyWebsite: state.job.companyWebsite,
           savedId: state.savedRecord?.id,
@@ -828,6 +834,9 @@
               recipientEmail: jobPayload.recipientEmail,
               recipientPhone: jobPayload.recipientPhone,
               recruiterName: jobPayload.recruiterName,
+              recruiterDesignation: jobPayload.recruiterDesignation || '',
+              location: jobPayload.location || '',
+              applicationMethod: jobPayload.applicationMethod || '',
               companyInfo: jobPayload.companyInfo,
               companyWebsite: jobPayload.companyWebsite,
               requireMatch: true,
@@ -935,6 +944,9 @@
           recipientEmail: state.job.recipientEmail,
           recipientPhone: state.job.recipientPhone,
           recruiterName: state.job.recruiterName,
+          recruiterDesignation: state.job.recruiterDesignation || '',
+          location: state.job.location || '',
+          applicationMethod: state.job.applicationMethod || '',
           companyInfo: state.job.companyInfo,
           companyWebsite: state.job.companyWebsite,
           jobUrl: state.job.url,
@@ -1079,7 +1091,11 @@
 
   refreshJobFromPage();
   render();
-  if (state.job.isJobDetected) void maybeAutoTailor();
+  if (state.job.isJobDetected) {
+    void maybeAutoTailor();
+  } else if (state.job.platform && state.job.platform !== 'Career page') {
+    void checkBackend().then(() => render());
+  }
   window.setInterval(syncWatcher, 1400);
 
   let domTimer = null;

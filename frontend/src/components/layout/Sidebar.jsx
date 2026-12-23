@@ -1,4 +1,4 @@
-import { Bot, Files, LayoutDashboard, LogOut, Plus, Send, ShieldCheck, UserRound } from 'lucide-react';
+import { Bot, Compass, Files, LayoutDashboard, LogOut, Plus, Send, ShieldCheck, UserRound } from 'lucide-react';
 import { initials } from '../../utils/helpers.js';
 
 function NavItem({ active, icon: Icon, label, count, onClick }) {
@@ -52,6 +52,7 @@ export default function Sidebar({
         <p className="mb-2 px-3 text-[9px] font-bold uppercase tracking-[.15em] text-slate-400">Workspace</p>
         <nav className="space-y-1" aria-label="Main navigation">
           <NavItem active={page === 'overview'} icon={LayoutDashboard} label="Overview" onClick={() => onNavigate('overview')} />
+          <NavItem active={page === 'discovery'} icon={Compass} label="AI Job Discovery" onClick={() => onNavigate('discovery')} />
           <NavItem active={page === 'agent'} icon={Bot} label="AI Agent" onClick={() => onNavigate('agent')} />
           <NavItem
             active={page === 'outreach'}

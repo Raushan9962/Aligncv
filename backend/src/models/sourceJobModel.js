@@ -107,9 +107,27 @@ function mapJobRow(row) {
     experienceReq: row.experience_req,
     jdText: row.jd_text,
     skills: JSON.parse(row.skills_json || '[]'),
+    missingSkills: JSON.parse(row.missing_skills_json || '[]'),
     matchScore: row.match_score,
     matchExplanation: row.match_explanation,
     unknownFields: JSON.parse(row.unknown_fields_json || '[]'),
+    companyWebsite: row.company_website || '',
+    industry: row.industry || '',
+    careersUrl: row.careers_url || '',
+    workMode: row.work_mode || '',
+    coverLetter: row.cover_letter || '',
+    saved: Boolean(row.saved),
+    appliedAt: row.applied_at || null,
+    recipientEmail: row.recipient_email || '',
+    recipientPhone: row.recipient_phone || '',
+    recruiterName: row.recruiter_name || '',
+    contactType: row.contact_type || 'none',
+    contactSourceUrl: row.contact_source_url || '',
+    contactFormUrl: row.contact_form_url || '',
+    discoveryStatus: row.discovery_status || 'no_public_contact_found',
+    relevanceScore: Number(row.relevance_score || 0),
+    outreachId: row.outreach_id || '',
+    resumeId: row.resume_id || '',
     publishedAt: row.published_at,
     discoveredAt: row.discovered_at,
     isExpired: Boolean(row.is_expired),
@@ -135,6 +153,9 @@ export function upsertJobForUser(userId, job) {
     incomingSkills && incomingSkills.length
       ? JSON.stringify(incomingSkills)
       : existing?.skills_json || '[]';
+  const missingSkillsJson = Array.isArray(job.missingSkills)
+    ? JSON.stringify(job.missingSkills)
+    : existing?.missing_skills_json || '[]';
   const jdTextVal = String(job.jdText || '').trim()
     ? String(job.jdText).slice(0, 50000)
     : existing?.jd_text || '';
@@ -151,8 +172,11 @@ export function upsertJobForUser(userId, job) {
       `INSERT INTO jobs(
         id, user_id, source, external_id, job_url, application_url, title, company, location,
         salary, employment_type, experience_req, jd_text, skills_json, match_score,
-        match_explanation, unknown_fields_json, published_at, discovered_at, is_expired, status, updated_at
-      ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        match_explanation, unknown_fields_json, published_at, discovered_at, is_expired, status, updated_at,
+        company_website, industry, careers_url, work_mode, cover_letter, saved, applied_at,
+        recipient_email, recipient_phone, recruiter_name, contact_type, contact_source_url,
+        discovery_status, relevance_score, missing_skills_json, contact_form_url, outreach_id, resume_id
+      ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         source = excluded.source,
         external_id = excluded.external_id,
@@ -171,7 +195,25 @@ export function upsertJobForUser(userId, job) {
         published_at = excluded.published_at,
         is_expired = excluded.is_expired,
         status = excluded.status,
-        updated_at = excluded.updated_at`,
+        updated_at = excluded.updated_at,
+        company_website = excluded.company_website,
+        industry = excluded.industry,
+        careers_url = excluded.careers_url,
+        work_mode = excluded.work_mode,
+        cover_letter = excluded.cover_letter,
+        saved = excluded.saved,
+        applied_at = excluded.applied_at,
+        recipient_email = excluded.recipient_email,
+        recipient_phone = excluded.recipient_phone,
+        recruiter_name = excluded.recruiter_name,
+        contact_type = excluded.contact_type,
+        contact_source_url = excluded.contact_source_url,
+        discovery_status = excluded.discovery_status,
+        relevance_score = excluded.relevance_score,
+        missing_skills_json = excluded.missing_skills_json,
+        contact_form_url = excluded.contact_form_url,
+        outreach_id = excluded.outreach_id,
+        resume_id = excluded.resume_id`,
     )
     .run(
       id,
@@ -196,14 +238,52 @@ export function upsertJobForUser(userId, job) {
       job.isExpired !== undefined ? (job.isExpired ? 1 : 0) : existing?.is_expired || 0,
       status,
       now,
+      String(job.companyWebsite ?? existing?.company_website ?? ''),
+      String(job.industry ?? existing?.industry ?? ''),
+      String(job.careersUrl ?? existing?.careers_url ?? ''),
+      String(job.workMode ?? existing?.work_mode ?? ''),
+      String(job.coverLetter ?? existing?.cover_letter ?? ''),
+      job.saved !== undefined ? (job.saved ? 1 : 0) : existing?.saved || 0,
+      job.appliedAt !== undefined ? job.appliedAt : existing?.applied_at || null,
+      String(job.recipientEmail ?? existing?.recipient_email ?? ''),
+      String(job.recipientPhone ?? existing?.recipient_phone ?? ''),
+      String(job.recruiterName ?? existing?.recruiter_name ?? ''),
+      String(job.contactType ?? existing?.contact_type ?? 'none'),
+      String(job.contactSourceUrl ?? existing?.contact_source_url ?? ''),
+      String(job.discoveryStatus ?? existing?.discovery_status ?? 'no_public_contact_found'),
+      Number(job.relevanceScore ?? existing?.relevance_score ?? 0),
+      missingSkillsJson,
+      String(job.contactFormUrl ?? existing?.contact_form_url ?? ''),
+      String(job.outreachId ?? existing?.outreach_id ?? ''),
+      String(job.resumeId ?? existing?.resume_id ?? ''),
     );
 
   return mapJobRow(getDb().prepare('SELECT * FROM jobs WHERE id = ?').get(id));
 }
 
+export function getJobByIdForUser(id, userId) {
+  return mapJobRow(getDb().prepare('SELECT * FROM jobs WHERE id = ? AND user_id = ?').get(id, userId));
+}
+
+export function updateJobFieldsForUser(id, userId, patch = {}) {
+  const cur = getJobByIdForUser(id, userId);
+  if (!cur) return null;
+  return upsertJobForUser(userId, { ...cur, ...patch, id: cur.id, jobUrl: cur.jobUrl });
+}
+
+export function toggleSaveJobForUser(id, userId, saved) {
+  const cur = getJobByIdForUser(id, userId);
+  if (!cur) return null;
+  const nextSaved = saved !== undefined ? Boolean(saved) : !cur.saved;
+  getDb()
+    .prepare('UPDATE jobs SET saved = ?, updated_at = ? WHERE id = ? AND user_id = ?')
+    .run(nextSaved ? 1 : 0, utcNow(), id, userId);
+  return getJobByIdForUser(id, userId);
+}
+
 export function listJobsForUser(userId, filters = {}) {
   const rows = getDb()
-    .prepare('SELECT * FROM jobs WHERE user_id = ? ORDER BY match_score DESC, discovered_at DESC LIMIT 300')
+    .prepare('SELECT * FROM jobs WHERE user_id = ? ORDER BY match_score DESC, discovered_at DESC LIMIT 500')
     .all(userId)
     .map(mapJobRow);
 
@@ -212,16 +292,36 @@ export function listJobsForUser(userId, filters = {}) {
   const location = String(filters.location || '').trim().toLowerCase();
   const source = String(filters.source || '').trim().toLowerCase();
   const employmentType = String(filters.employmentType || '').trim().toLowerCase();
+  const workMode = String(filters.workMode || '').trim().toLowerCase();
+  const experience = String(filters.experience || '').trim().toLowerCase();
+  const status = String(filters.status || '').trim().toLowerCase();
+  const minScore = Number(filters.minScore ?? 0);
+  const savedOnly = Boolean(filters.savedOnly);
   const hideExpired = Boolean(filters.hideExpired);
   const maxAgeDays = Number(filters.postedWithinDays || 0);
   const cutoffMs = maxAgeDays > 0 ? Date.now() - maxAgeDays * 24 * 60 * 60 * 1000 : 0;
 
   return rows.filter((item) => {
     if (hideExpired && item.isExpired) return false;
+    if (savedOnly && !item.saved) return false;
+    if (minScore > 0 && Number(item.matchScore || 0) < minScore) return false;
+    if (status && item.status.toLowerCase() !== status) return false;
     if (source && item.source.toLowerCase() !== source) return false;
     if (location && !item.location.toLowerCase().includes(location)) return false;
     if (employmentType && !item.employmentType.toLowerCase().includes(employmentType)) return false;
-    if (skill && !item.skills.some((s) => s.toLowerCase().includes(skill)) && !item.jdText.toLowerCase().includes(skill)) return false;
+    if (workMode) {
+      const wm = `${item.workMode} ${item.location} ${item.employmentType}`.toLowerCase();
+      if (!wm.includes(workMode)) return false;
+    }
+    if (experience) {
+      const expText = `${item.experienceReq} ${item.title}`.toLowerCase();
+      if (!expText.includes(experience)) return false;
+    }
+    if (skill) {
+      const wanted = skill.split(',').map((s) => s.trim()).filter(Boolean);
+      const itemHay = `${item.skills.join(' ')} ${item.jdText}`.toLowerCase();
+      if (!wanted.some((w) => itemHay.includes(w))) return false;
+    }
     if (cutoffMs && item.publishedAt) {
       const ts = Date.parse(item.publishedAt);
       if (!Number.isNaN(ts) && ts < cutoffMs) return false;
@@ -232,6 +332,32 @@ export function listJobsForUser(userId, filters = {}) {
     }
     return true;
   });
+}
+
+export function listJobsPaginatedForUser(userId, filters = {}) {
+  const allMatched = listJobsForUser(userId, filters);
+  const allForStats = getDb().prepare('SELECT saved, status, recipient_email, match_score FROM jobs WHERE user_id = ?').all(userId);
+  const limit = Math.max(1, Math.min(100, Number(filters.limit || 20)));
+  const total = allMatched.length;
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const page = Math.max(1, Math.min(totalPages, Number(filters.page || 1)));
+  const start = (page - 1) * limit;
+  const jobs = allMatched.slice(start, start + limit);
+
+  return {
+    jobs,
+    total,
+    page,
+    limit,
+    totalPages,
+    stats: {
+      totalAll: allForStats.length,
+      saved: allForStats.filter((r) => r.saved).length,
+      applied: allForStats.filter((r) => r.status === 'applied').length,
+      withContact: allForStats.filter((r) => Boolean(r.recipient_email)).length,
+      highMatch: allForStats.filter((r) => Number(r.match_score || 0) >= 70).length,
+    },
+  };
 }
 
 export function markJobExpiredForUser(id, userId, isExpired = true) {

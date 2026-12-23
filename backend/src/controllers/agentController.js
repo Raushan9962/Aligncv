@@ -84,6 +84,8 @@ export async function discoverJobsForAgent(req, res, next) {
       filters: req.body?.filters && typeof req.body.filters === 'object' ? req.body.filters : {},
       maxJobs: Number(req.body?.maxJobs || 4),
       queueToOutreach: req.body?.queueToOutreach !== undefined ? Boolean(req.body.queueToOutreach) : true,
+      companyUrls: Array.isArray(req.body?.companyUrls) ? req.body.companyUrls.slice(0, 6) : [],
+      includeWebDiscovery: req.body?.includeWebDiscovery !== undefined ? Boolean(req.body.includeWebDiscovery) : true,
     });
     res.json(result);
   } catch (error) {
@@ -114,6 +116,7 @@ export async function runAgent(req, res, next) {
       profile,
       title: String(req.body?.title || '').slice(0, 300),
       company: String(req.body?.company || '').slice(0, 200),
+      location: String(req.body?.location || '').slice(0, 200),
       jdText,
       jobUrl: String(req.body?.jobUrl || '').slice(0, 1000),
       platform: String(req.body?.platform || '').slice(0, 80),
@@ -121,6 +124,8 @@ export async function runAgent(req, res, next) {
       recipientPhone: String(req.body?.recipientPhone || '').slice(0, 60),
       companyWebsite: String(req.body?.companyWebsite || '').slice(0, 500),
       recruiterName: String(req.body?.recruiterName || '').slice(0, 150),
+      recruiterDesignation: String(req.body?.recruiterDesignation || '').slice(0, 150),
+      applicationMethod: String(req.body?.applicationMethod || '').slice(0, 80),
       companyInfo: String(req.body?.companyInfo || '').slice(0, 1000),
       savedId: String(req.body?.savedId || '').slice(0, 100),
       forceCreate: Boolean(req.body?.forceCreate),

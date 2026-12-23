@@ -10,7 +10,7 @@ import {
 } from '../models/agentModel.js';
 import { hasSentToRecruiter, upsertOutreachItem } from '../models/outreachModel.js';
 import { upsertResumeForUser } from '../models/resumeModel.js';
-import { getUserSourceConfig, recordAuditEvent } from '../models/sourceJobModel.js';
+import { getUserSourceConfig, recordAuditEvent, upsertJobForUser } from '../models/sourceJobModel.js';
 import { isSmtpConfigured, sendApplicationEmail } from './emailService.js';
 import { enrichCompanyContacts } from './enrichmentService.js';
 import { createDocx } from './fileService.js';
@@ -111,6 +111,7 @@ export async function executeCareerAgent({
   profile,
   title = '',
   company = '',
+  location = '',
   jdText = '',
   jobUrl = '',
   platform = '',
@@ -118,6 +119,8 @@ export async function executeCareerAgent({
   recipientPhone = '',
   companyWebsite = '',
   recruiterName = '',
+  recruiterDesignation = '',
+  applicationMethod = '',
   companyInfo = '',
   savedId = '',
   forceCreate = false,
@@ -140,16 +143,22 @@ export async function executeCareerAgent({
     addStep('Security Guard', 'done', 'Potential prompt-injection text inside external JD was isolated as untrusted data.');
   }
 
-  // Step 1: Job & Company Intelligence + Official Website Contact Enrichment
+  // Step 1: Job & Company Intelligence + Job-Based Contact Discovery
   const intel = extractCompanyInfoFromJd(safeJdText, company, jobUrl);
   let resolvedTo = String(recipientEmail || intel.primaryEmail || '').trim();
   let resolvedPhone = String(recipientPhone || intel.primaryPhone || '').trim();
   let resolvedWebsite = String(companyWebsite || intel.website || '').trim();
-  let contactType = resolvedTo ? 'job_specific' : 'not_found';
-  let verificationStatus = resolvedTo ? 'verified_mailto' : 'not_found';
+  let careersUrl = '';
+  let contactFormUrl = '';
+  let contactType = resolvedTo ? 'job_specific_recruiter' : 'none';
+  let discoveryStatus = resolvedTo ? 'job_specific_contact_found' : jobUrl ? 'application_link_only' : 'no_public_contact_found';
+  let relevanceScore = resolvedTo ? 95 : jobUrl ? 25 : 0;
+  let verificationStatus = resolvedTo ? 'publicly_listed_in_jd' : 'not_found';
   let contactSourceUrl = resolvedTo ? jobUrl || resolvedWebsite : '';
   let contactDiscoveredAt = resolvedTo || resolvedPhone ? utcNow() : null;
-  const resolvedRecruiter = String(recruiterName || intel.recruiterName || '').trim();
+  let resolvedRecruiter = String(recruiterName || intel.recruiterName || '').trim();
+  let resolvedDesignation = String(recruiterDesignation || '').trim();
+  const resolvedLocation = String(location || '').trim();
   const resolvedCompanyInfo = String(companyInfo || intel.summary || '').trim();
   const resolvedTitle =
     String(title || '').trim() ||
@@ -161,30 +170,50 @@ export async function executeCareerAgent({
     'Full Stack Developer';
   const resolvedCompany = String(company || intel.company || '').trim();
 
-  if (!skipEnrichment && (!resolvedTo || !resolvedPhone) && (resolvedWebsite || resolvedCompany || jobUrl)) {
+  if (!skipEnrichment && (!resolvedTo || !resolvedPhone || !resolvedWebsite) && (resolvedWebsite || resolvedCompany || jobUrl)) {
     const enriched = await enrichCompanyContacts({
+      userId,
       company: resolvedCompany,
+      jobTitle: resolvedTitle,
+      jobLocation: resolvedLocation,
       companyWebsite: resolvedWebsite,
       jdText: safeJdText,
       jobUrl,
       existingEmail: resolvedTo,
       existingPhone: resolvedPhone,
+      recruiterName: resolvedRecruiter,
+      recruiterDesignation: resolvedDesignation,
     });
-    if (!resolvedTo && enriched.primaryEmail) {
+    if (enriched.primaryEmail) {
       resolvedTo = enriched.primaryEmail;
-      contactType = enriched.contactType || 'general_company';
-      verificationStatus = enriched.verificationStatus || 'public_website';
-      contactSourceUrl = enriched.contactSourceUrl || enriched.companyWebsite || '';
-      contactDiscoveredAt = enriched.contactDiscoveredAt || utcNow();
+      contactType = enriched.contactType || contactType;
+      discoveryStatus = enriched.discoveryStatus || discoveryStatus;
+      relevanceScore = enriched.relevanceScore ?? relevanceScore;
+      verificationStatus = enriched.verificationStatus || verificationStatus;
+      contactSourceUrl = enriched.contactSourceUrl || enriched.companyWebsite || contactSourceUrl;
+      contactDiscoveredAt = enriched.contactDiscoveredAt || contactDiscoveredAt || utcNow();
+    } else if (enriched.discoveryStatus) {
+      discoveryStatus = enriched.discoveryStatus;
+      relevanceScore = enriched.relevanceScore ?? relevanceScore;
+      contactType = enriched.contactType || 'none';
+      contactSourceUrl = enriched.contactSourceUrl || contactSourceUrl;
     }
     if (!resolvedPhone && enriched.primaryPhone) resolvedPhone = enriched.primaryPhone;
     if (!resolvedWebsite && enriched.companyWebsite) resolvedWebsite = enriched.companyWebsite;
+    if (enriched.careersUrl) careersUrl = enriched.careersUrl;
+    if (enriched.contactFormUrl) contactFormUrl = enriched.contactFormUrl;
+    if (!resolvedRecruiter && enriched.recruiterName) resolvedRecruiter = enriched.recruiterName;
+    if (!resolvedDesignation && enriched.recruiterDesignation) resolvedDesignation = enriched.recruiterDesignation;
   }
+
+  const resolvedMethod =
+    String(applicationMethod || '').trim() ||
+    (resolvedTo ? 'direct_email' : contactFormUrl ? 'contact_form' : careersUrl || resolvedWebsite ? 'company_ats' : 'portal_apply');
 
   addStep(
     'Job & Company Intel',
     'done',
-    `Target: ${resolvedTitle}${resolvedCompany ? ` @ ${resolvedCompany}` : ''}${resolvedTo ? ` · Email: ${resolvedTo} (${verificationStatus})` : ''}${resolvedPhone ? ` · Phone: ${resolvedPhone}` : ''}${!resolvedTo && !resolvedPhone ? ' · No public HR contact listed (use application link)' : ''}`,
+    `Target: ${resolvedTitle}${resolvedCompany ? ` @ ${resolvedCompany}` : ''}${resolvedLocation ? ` (${resolvedLocation})` : ''}${resolvedTo ? ` · Email: ${resolvedTo} [${contactType}, ${relevanceScore}%]` : ''}${resolvedPhone ? ` · Phone: ${resolvedPhone}` : ''}${!resolvedTo && !resolvedPhone ? ` · Status: ${discoveryStatus}` : ''}`,
   );
 
   // Create persistent running checkpoint
@@ -373,11 +402,13 @@ Return ONLY valid JSON with keys: "summary", "skills", "experience".`;
     analysis,
     title: resolvedTitle,
     company: resolvedCompany,
-    jdText,
+    location: resolvedLocation,
+    jdText: safeJdText,
     recipientEmail: resolvedTo,
     recipientPhone: resolvedPhone,
     recruiterName: resolvedRecruiter,
     companyInfo: resolvedCompanyInfo,
+    contactType,
     jobUrl,
   });
 
@@ -406,7 +437,8 @@ Return ONLY valid JSON with keys: "summary", "skills", "experience".`;
     pass: settings.smtpPass,
   };
   const smtpReady = isSmtpConfigured(smtpConfig);
-  const autoPilotEnabled = autoSendOverride !== null ? Boolean(autoSendOverride) : settings.autoPilot;
+  // Require explicit autoSendOverride === true to send directly without user review in Outreach Hub
+  const autoPilotEnabled = autoSendOverride === true;
   const duplicateRecruiter = hasSentToRecruiter(userId, emailDraft.to, jobUrl) || hasAutoSentEmailForJob(userId, jobUrl, emailDraft.to);
 
   let autoSent = false;
@@ -446,10 +478,8 @@ Return ONLY valid JSON with keys: "summary", "skills", "experience".`;
     const reason = duplicateRecruiter
       ? `Already sent to ${emailDraft.to} earlier — duplicate email prevented.`
       : !emailDraft.to
-        ? 'No HR email found yet — WhatsApp/SMS & Outreach Queue ready.'
-        : !smtpReady
-          ? 'Email, WhatsApp & SMS queued in Outreach Hub (click Send All Emails or Open in Gmail).'
-          : 'Auto-pilot off — queued in Outreach Hub for your review.';
+        ? 'No public email found yet — contact/website fallback & Outreach Queue ready for review.'
+        : 'Email draft, tailored resume & contact queued in Outreach Hub for your review & approval.';
     addStep('Outreach Queue', 'done', reason);
   }
 
@@ -462,11 +492,19 @@ Return ONLY valid JSON with keys: "summary", "skills", "experience".`;
     platform,
     title: resolvedTitle,
     company: resolvedCompany,
+    location: resolvedLocation,
+    jdText: safeJdText,
     recruiterName: emailDraft.recruiterName,
+    recruiterDesignation: resolvedDesignation,
+    applicationMethod: resolvedMethod,
     recipientEmail: emailDraft.to,
     recipientPhone: emailDraft.phone,
     companyWebsite: emailDraft.companyWebsite,
+    careersUrl,
+    contactFormUrl,
     contactType,
+    discoveryStatus,
+    relevanceScore,
     contactSourceUrl,
     contactDiscoveredAt,
     verificationStatus,
@@ -482,6 +520,42 @@ Return ONLY valid JSON with keys: "summary", "skills", "experience".`;
     sentAt: autoSent ? utcNow() : null,
     followUpAt,
   });
+
+  if (jobUrl || resolvedTitle) {
+    upsertJobForUser(userId, {
+      source: platform || 'Agent',
+      externalId: savedId || outreachItem?.id || '',
+      jobUrl: jobUrl || `aligncv://agent/${outreachItem?.id || crypto.randomUUID()}`,
+      applicationUrl: jobUrl || careersUrl || emailDraft.companyWebsite || '',
+      title: resolvedTitle,
+      company: resolvedCompany,
+      location: resolvedLocation,
+      salary: analysis.facts?.salary || '',
+      employmentType: analysis.facts?.employmentType || '',
+      experienceReq: analysis.facts?.experienceRequirement || analysis.facts?.experience || '',
+      jdText: safeJdText,
+      skills: analysis.keywords.map((k) => k.label),
+      missingSkills: analysis.missing.map((m) => m.label),
+      matchScore: analysis.score,
+      matchExplanation: analysis.explanation,
+      unknownFields: analysis.unknownFields,
+      companyWebsite: emailDraft.companyWebsite || '',
+      careersUrl: careersUrl || '',
+      contactFormUrl: contactFormUrl || '',
+      workMode: analysis.detectedWorkMode || '',
+      recipientEmail: emailDraft.to || '',
+      recipientPhone: emailDraft.phone || '',
+      recruiterName: emailDraft.recruiterName || '',
+      contactType,
+      contactSourceUrl: contactSourceUrl || '',
+      discoveryStatus,
+      relevanceScore,
+      outreachId: outreachItem?.id || '',
+      resumeId: record.id,
+      status: autoSent ? 'applied' : 'queued',
+      appliedAt: autoSent ? utcNow() : null,
+    });
+  }
 
   const run = updateAgentRunProgress(runId, userId, {
     resumeId: record.id,

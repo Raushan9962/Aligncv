@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { utcNow } from '../config/database.js';
 import { getAgentSettingsRaw } from '../models/agentModel.js';
+import { listContactsByUserId } from '../models/contactModel.js';
 import {
   findCustomResumeByIdForUser,
   findDefaultCustomResumeForUser,
@@ -27,6 +28,11 @@ import { getProfileByUserId } from '../models/profileModel.js';
 import { findResumeByIdForUser, upsertResumeForUser } from '../models/resumeModel.js';
 import { recordAuditEvent } from '../models/sourceJobModel.js';
 import { isSmtpConfigured, sendApplicationEmail } from '../services/emailService.js';
+import {
+  enrichCompanyContacts,
+  getContactDiscoveryJobStatus,
+  startContactDiscoveryBatchJob,
+} from '../services/enrichmentService.js';
 import { createDocx, createPdf } from '../services/fileService.js';
 import { buildApplicationEmail } from '../services/tailorService.js';
 
@@ -204,10 +210,12 @@ export function createOutreach(req, res) {
     profile,
     title: body.title || '',
     company: body.company || '',
+    location: body.location || '',
     jdText: body.jdText || '',
     recipientEmail: body.recipientEmail || '',
     recipientPhone: body.recipientPhone || '',
     recruiterName: body.recruiterName || '',
+    contactType: body.contactType || '',
     jobUrl: body.jobUrl || '',
   });
 
@@ -217,13 +225,21 @@ export function createOutreach(req, res) {
     platform: body.platform || 'Manual',
     title: body.title || '',
     company: body.company || '',
+    location: body.location || '',
+    jdText: body.jdText || '',
     recruiterName: body.recruiterName || draft.recruiterName,
+    recruiterDesignation: body.recruiterDesignation || '',
+    applicationMethod: body.applicationMethod || (body.recipientEmail ? 'direct_email' : 'portal_apply'),
     recipientEmail: body.recipientEmail || draft.to,
     recipientPhone: body.recipientPhone || draft.phone,
     companyWebsite: body.companyWebsite || draft.companyWebsite,
-    contactType: body.contactType || (body.recipientEmail ? 'manual' : 'not_found'),
+    careersUrl: body.careersUrl || '',
+    contactFormUrl: body.contactFormUrl || '',
+    contactType: body.contactType || (body.recipientEmail ? 'job_specific_recruiter' : 'none'),
+    discoveryStatus: body.discoveryStatus || (body.recipientEmail ? 'job_specific_contact_found' : body.jobUrl ? 'application_link_only' : 'no_public_contact_found'),
+    relevanceScore: Number(body.relevanceScore || (body.recipientEmail ? 90 : 0)),
     contactSourceUrl: body.contactSourceUrl || body.jobUrl || '',
-    verificationStatus: body.verificationStatus || (body.recipientEmail ? 'unverified' : 'not_found'),
+    verificationStatus: body.verificationStatus || (body.recipientEmail ? 'unverified_format_only' : 'not_found'),
     matchScore: Number(body.matchScore || 0),
     atsScore: Number(body.atsScore || 0),
     emailSubject: body.emailSubject || draft.subject,
@@ -525,4 +541,160 @@ export function sendAutomatedWhatsapp(req, res) {
     return;
   }
   res.status(501).json({ detail: 'Automated WhatsApp Cloud API dispatch is not enabled in this workspace.' });
+}
+
+async function runContactDiscoveryForItem(req, res, forceRefresh) {
+  const item = findOutreachByIdForUser(req.params.id, req.user.id);
+  if (!item) {
+    res.status(404).json({ detail: 'Outreach item not found' });
+    return;
+  }
+  const storedProfile = getProfileByUserId(req.user.id);
+  const profile = storedProfile?.profile || {};
+  const companyWebsite = String(req.body?.companyWebsite || item.companyWebsite || '').trim();
+  const discovery = await enrichCompanyContacts({
+    userId: req.user.id,
+    company: item.company,
+    jobTitle: item.title,
+    jobLocation: item.location,
+    companyWebsite,
+    jdText: item.jdText || item.emailBody || '',
+    jobUrl: item.jobUrl,
+    existingEmail: forceRefresh ? '' : item.recipientEmail,
+    existingPhone: forceRefresh ? '' : item.recipientPhone,
+    recruiterName: item.recruiterName,
+    recruiterDesignation: item.recruiterDesignation,
+    forceRefresh,
+  });
+
+  const nextEmail = discovery.primaryEmail || (forceRefresh ? '' : item.recipientEmail) || '';
+  const nextPhone = discovery.primaryPhone || (forceRefresh ? '' : item.recipientPhone) || '';
+  const draft = buildApplicationEmail({
+    profile,
+    title: item.title,
+    company: item.company,
+    location: item.location,
+    jdText: item.jdText || '',
+    recipientEmail: nextEmail,
+    recipientPhone: nextPhone,
+    recruiterName: discovery.recruiterName || item.recruiterName,
+    contactType: discovery.contactType,
+    jobUrl: item.jobUrl,
+  });
+
+  const updated = updateOutreachById(item.id, req.user.id, {
+    recipientEmail: nextEmail,
+    recipientPhone: nextPhone,
+    recruiterName: discovery.recruiterName || item.recruiterName,
+    recruiterDesignation: discovery.recruiterDesignation || item.recruiterDesignation,
+    companyWebsite: discovery.companyWebsite || companyWebsite,
+    careersUrl: discovery.careersUrl || item.careersUrl,
+    contactFormUrl: discovery.contactFormUrl || item.contactFormUrl,
+    contactType: discovery.contactType,
+    discoveryStatus: discovery.discoveryStatus,
+    relevanceScore: discovery.relevanceScore,
+    verificationStatus: discovery.verificationStatus,
+    contactSourceUrl: discovery.contactSourceUrl,
+    contactDiscoveredAt: discovery.contactDiscoveredAt || item.contactDiscoveredAt,
+    ...(req.body?.regenerateDraft !== false
+      ? {
+          emailSubject: draft.subject,
+          emailBody: draft.body,
+          whatsappMessage: draft.whatsappMessage,
+          smsMessage: draft.smsMessage,
+        }
+      : {}),
+  });
+
+  recordAuditEvent(req.user.id, {
+    eventType: forceRefresh ? 'contact_refreshed' : 'contact_discovered',
+    entityType: 'outreach_item',
+    entityId: item.id,
+    summary: `${forceRefresh ? 'Refreshed' : 'Searched'} contact for ${item.title} @ ${item.company}: ${discovery.discoveryStatus}${nextEmail ? ` (${nextEmail})` : ''}`,
+  });
+
+  res.json({ item: updated, discovery });
+}
+
+export async function discoverOutreachContact(req, res, next) {
+  try {
+    await runContactDiscoveryForItem(req, res, false);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function refreshOutreachContact(req, res, next) {
+  try {
+    await runContactDiscoveryForItem(req, res, true);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export function regenerateOutreachEmail(req, res) {
+  const item = findOutreachByIdForUser(req.params.id, req.user.id);
+  if (!item) {
+    res.status(404).json({ detail: 'Outreach item not found' });
+    return;
+  }
+  const storedProfile = getProfileByUserId(req.user.id);
+  const profile = storedProfile?.profile || {};
+  const resumeRecord = item.resumeId ? findResumeByIdForUser(item.resumeId, req.user.id) : null;
+  const draft = buildApplicationEmail({
+    profile,
+    tailored: resumeRecord?.tailored || null,
+    analysis: resumeRecord?.analysis || null,
+    title: item.title,
+    company: item.company,
+    location: item.location,
+    jdText: item.jdText || '',
+    recipientEmail: item.recipientEmail,
+    recipientPhone: item.recipientPhone,
+    recruiterName: item.recruiterName,
+    contactType: item.contactType,
+    jobUrl: item.jobUrl,
+  });
+
+  const updated = updateOutreachById(item.id, req.user.id, {
+    emailSubject: draft.subject,
+    emailBody: draft.body,
+    whatsappMessage: draft.whatsappMessage,
+    smsMessage: draft.smsMessage,
+    followUpSubject: draft.followUpSubject,
+    followUpBody: draft.followUpBody,
+  });
+  res.json({ item: updated });
+}
+
+export function startBatchContactDiscovery(req, res) {
+  const ids = Array.isArray(req.body?.ids) && req.body.ids.length
+    ? req.body.ids
+    : listOutreachByUserId(req.user.id)
+        .filter((i) => !i.recipientEmail || Boolean(req.body?.forceRefresh))
+        .slice(0, 25)
+        .map((i) => i.id);
+  if (!ids.length) {
+    res.status(422).json({ detail: 'All outreach items already have contacts. Pass forceRefresh: true to re-verify.' });
+    return;
+  }
+  const job = startContactDiscoveryBatchJob({
+    userId: req.user.id,
+    outreachIds: ids,
+    forceRefresh: Boolean(req.body?.forceRefresh),
+  });
+  res.status(202).json({ job });
+}
+
+export function getContactDiscoveryJob(req, res) {
+  const job = getContactDiscoveryJobStatus(req.params.jobId, req.user.id);
+  if (!job) {
+    res.status(404).json({ detail: 'Contact discovery job not found' });
+    return;
+  }
+  res.json({ job });
+}
+
+export function listDiscoveredContacts(req, res) {
+  res.json({ contacts: listContactsByUserId(req.user.id) });
 }

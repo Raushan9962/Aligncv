@@ -28,11 +28,19 @@ function mapOutreachRow(row) {
     platform: row.platform,
     title: row.title,
     company: row.company,
+    location: row.location || '',
+    jdText: row.jd_text || '',
     recruiterName: row.recruiter_name,
+    recruiterDesignation: row.recruiter_designation || '',
+    applicationMethod: row.application_method || '',
     recipientEmail: row.recipient_email,
     recipientPhone: row.recipient_phone,
     companyWebsite: row.company_website,
+    careersUrl: row.careers_url || '',
+    contactFormUrl: row.contact_form_url || '',
     contactType: row.contact_type || 'manual',
+    discoveryStatus: row.discovery_status || 'no_public_contact_found',
+    relevanceScore: Number(row.relevance_score || 0),
     contactSourceUrl: row.contact_source_url || '',
     contactDiscoveredAt: row.contact_discovered_at || null,
     verificationStatus: row.verification_status || 'unverified',
@@ -159,8 +167,13 @@ export function upsertOutreachItem(userId, data) {
   const createdAt = existing?.createdAt || now;
   const protectedSent = existing && ['sent', 'followed_up', 'responded', 'interview_scheduled', 'rejected', 'offer_received'].includes(existing.status);
   const status = protectedSent && !data.forceStatus ? existing.status : data.status || existing?.status || 'pending_review';
-  const contactType = data.contactType ?? existing?.contactType ?? (data.recipientEmail ? 'job_specific' : 'manual');
-  const verificationStatus = data.verificationStatus ?? existing?.verificationStatus ?? (data.recipientEmail ? 'unverified' : 'not_found');
+  const contactType = data.contactType ?? existing?.contactType ?? (data.recipientEmail ? 'job_specific_recruiter' : 'manual');
+  const discoveryStatus =
+    data.discoveryStatus ??
+    existing?.discoveryStatus ??
+    (data.recipientEmail ? 'recruitment_email_found' : data.contactFormUrl ? 'contact_form_available' : data.jobUrl ? 'application_link_only' : 'no_public_contact_found');
+  const relevanceScore = Number(data.relevanceScore ?? existing?.relevanceScore ?? 0);
+  const verificationStatus = data.verificationStatus ?? existing?.verificationStatus ?? (data.recipientEmail ? 'unverified_format_only' : 'not_found');
   const attachmentFormat = ['pdf', 'docx', 'custom'].includes(data.attachmentFormat)
     ? data.attachmentFormat
     : existing?.attachmentFormat || 'docx';
@@ -169,26 +182,35 @@ export function upsertOutreachItem(userId, data) {
   getDb()
     .prepare(
       `INSERT INTO outreach_items(
-        id, user_id, resume_id, job_url, platform, title, company, recruiter_name,
-        recipient_email, recipient_phone, company_website,
-        contact_type, contact_source_url, contact_discovered_at, verification_status,
+        id, user_id, resume_id, job_url, platform, title, company, location, jd_text,
+        recruiter_name, recruiter_designation, application_method,
+        recipient_email, recipient_phone, company_website, careers_url, contact_form_url,
+        contact_type, discovery_status, relevance_score, contact_source_url, contact_discovered_at, verification_status,
         match_score, ats_score,
         email_subject, email_body, whatsapp_message, sms_message, follow_up_subject, follow_up_body,
         approved, attachment_format, custom_resume_id, whatsapp_consent,
         status, last_error, sent_at, follow_up_at, responded_at, interview_at, interview_notes, reply_snippet,
         created_at, updated_at
-      ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         resume_id = excluded.resume_id,
         job_url = excluded.job_url,
         platform = excluded.platform,
         title = excluded.title,
         company = excluded.company,
+        location = COALESCE(NULLIF(excluded.location, ''), outreach_items.location),
+        jd_text = COALESCE(NULLIF(excluded.jd_text, ''), outreach_items.jd_text),
         recruiter_name = excluded.recruiter_name,
+        recruiter_designation = COALESCE(NULLIF(excluded.recruiter_designation, ''), outreach_items.recruiter_designation),
+        application_method = COALESCE(NULLIF(excluded.application_method, ''), outreach_items.application_method),
         recipient_email = excluded.recipient_email,
         recipient_phone = excluded.recipient_phone,
         company_website = excluded.company_website,
+        careers_url = COALESCE(NULLIF(excluded.careers_url, ''), outreach_items.careers_url),
+        contact_form_url = COALESCE(NULLIF(excluded.contact_form_url, ''), outreach_items.contact_form_url),
         contact_type = excluded.contact_type,
+        discovery_status = excluded.discovery_status,
+        relevance_score = excluded.relevance_score,
         contact_source_url = excluded.contact_source_url,
         contact_discovered_at = excluded.contact_discovered_at,
         verification_status = excluded.verification_status,
@@ -222,11 +244,19 @@ export function upsertOutreachItem(userId, data) {
       data.platform ?? existing?.platform ?? '',
       data.title ?? existing?.title ?? '',
       data.company ?? existing?.company ?? '',
+      data.location ?? existing?.location ?? '',
+      String(data.jdText ?? existing?.jdText ?? '').slice(0, 15000),
       data.recruiterName ?? existing?.recruiterName ?? '',
+      data.recruiterDesignation ?? existing?.recruiterDesignation ?? '',
+      data.applicationMethod ?? existing?.applicationMethod ?? '',
       data.recipientEmail ?? existing?.recipientEmail ?? '',
       data.recipientPhone ?? existing?.recipientPhone ?? '',
       data.companyWebsite ?? existing?.companyWebsite ?? '',
+      data.careersUrl ?? existing?.careersUrl ?? '',
+      data.contactFormUrl ?? existing?.contactFormUrl ?? '',
       contactType,
+      discoveryStatus,
+      relevanceScore,
       data.contactSourceUrl ?? existing?.contactSourceUrl ?? data.jobUrl ?? '',
       data.contactDiscoveredAt ?? existing?.contactDiscoveredAt ?? (data.recipientEmail || data.recipientPhone ? now : null),
       verificationStatus,
