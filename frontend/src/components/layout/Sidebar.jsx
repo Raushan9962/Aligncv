@@ -1,4 +1,4 @@
-import { Bot, Compass, Files, LayoutDashboard, LogOut, Plus, Send, ShieldCheck, UserRound } from 'lucide-react';
+import { Bot, Compass, Files, LayoutDashboard, Link2, LogOut, Plus, Send, Shield, ShieldCheck, UserRound } from 'lucide-react';
 import { initials } from '../../utils/helpers.js';
 
 function NavItem({ active, icon: Icon, label, count, onClick }) {
@@ -29,10 +29,12 @@ export default function Sidebar({
   currentUser,
   mobileOpen,
   onNavigate,
+  onOpenAdmin,
   onStartNew,
   onLogout,
   onCloseMobile,
 }) {
+  const canOpenAdmin = ['super_admin', 'admin', 'support_admin', 'analytics_admin'].includes(currentUser?.role);
   return (
     <>
       <aside
@@ -53,6 +55,7 @@ export default function Sidebar({
         <nav className="space-y-1" aria-label="Main navigation">
           <NavItem active={page === 'overview'} icon={LayoutDashboard} label="Overview" onClick={() => onNavigate('overview')} />
           <NavItem active={page === 'discovery'} icon={Compass} label="AI Job Discovery" onClick={() => onNavigate('discovery')} />
+          <NavItem active={page === 'career-links'} icon={Link2} label="Career Page Links" onClick={() => onNavigate('career-links')} />
           <NavItem active={page === 'agent'} icon={Bot} label="AI Agent" onClick={() => onNavigate('agent')} />
           <NavItem
             active={page === 'outreach'}
@@ -79,6 +82,16 @@ export default function Sidebar({
         </div>
 
         <div className="mt-auto">
+          {canOpenAdmin && onOpenAdmin && (
+            <button
+              type="button"
+              onClick={onOpenAdmin}
+              className="mb-3 flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-3 py-2.5 text-[11px] font-bold text-white transition hover:bg-slate-800"
+            >
+              <Shield size={14} className="text-violet-400" />
+              Super Admin Portal
+            </button>
+          )}
           <div className="mb-4 rounded-2xl border border-emerald-100 bg-emerald-50/60 p-3.5">
             <div className="flex items-center gap-2 text-emerald-800">
               <ShieldCheck size={15} />

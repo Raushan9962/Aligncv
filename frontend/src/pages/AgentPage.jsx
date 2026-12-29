@@ -34,6 +34,7 @@ export default function AgentPage({ profile, backendStatus, onOpenResume, onNavi
   });
   const [activeProvider, setActiveProvider] = useState('local');
   const [activeModel, setActiveModel] = useState(null);
+  const [gmailIntegration, setGmailIntegration] = useState({ configuredOnServer: false, connected: false, googleEmail: '' });
   const [smtpPass, setSmtpPass] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -83,6 +84,7 @@ export default function AgentPage({ profile, backendStatus, onOpenResume, onNavi
       if (sRes?.settings) setSettings(sRes.settings);
       setActiveProvider(sRes?.activeProvider || 'local');
       setActiveModel(sRes?.activeModel || null);
+      if (sRes?.gmailIntegration) setGmailIntegration(sRes.gmailIntegration);
       setRuns(rRes?.runs || []);
       if (srcRes?.config) {
         setSourceConfig(srcRes.config);
@@ -552,6 +554,50 @@ export default function AgentPage({ profile, backendStatus, onOpenResume, onNavi
                 value={settings.minMatchScore}
                 onChange={(e) => setSettings((s) => ({ ...s, minMatchScore: Number(e.target.value) }))}
               />
+            </div>
+
+            <div className="space-y-2 rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-[11px] font-bold text-slate-800">1-Click Google Gmail OAuth2 (Recommended)</p>
+                  <p className="text-[10px] text-slate-600">
+                    {gmailIntegration.connected
+                      ? `Verified & connected: ${gmailIntegration.googleEmail}`
+                      : gmailIntegration.configuredOnServer
+                        ? 'Send tailored resumes directly from your verified Gmail address without creating an App Password.'
+                        : 'Set GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET in backend/.env to enable Connect with Gmail.'}
+                  </p>
+                </div>
+                {gmailIntegration.connected ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={async () => {
+                      const next = await api.gmail.disconnect();
+                      setGmailIntegration(next);
+                      notify('Gmail disconnected.');
+                    }}
+                  >
+                    Disconnect
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    size="sm"
+                    icon={Mail}
+                    disabled={!gmailIntegration.configuredOnServer || backendStatus !== 'connected'}
+                    onClick={async () => {
+                      try {
+                        const res = await api.gmail.connectUrl('agent');
+                        if (res?.authUrl) window.location.href = res.authUrl;
+                      } catch (err) { notify(err.message || 'OAuth unavailable', 'error'); }
+                    }}
+                  >
+                    Connect with Gmail
+                  </Button>
+                )}
+              </div>
             </div>
 
             <div className="space-y-3 rounded-xl border border-slate-200 p-3.5">

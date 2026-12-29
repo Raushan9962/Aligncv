@@ -19,39 +19,71 @@ import {
 import { executeCareerAgent } from './agentService.js';
 import { enrichCompanyContacts } from './enrichmentService.js';
 import { analyzeJobDescription, buildCoverLetter } from './tailorService.js';
+import { recordAiUsage, recordUserActivity } from './telemetryService.js';
 
 const USER_AGENT = 'AlignCV-JobDiscovery/1.0 (+https://aligncv.local)';
 const DOMAIN_LAST_FETCH = new Map();
 const MIN_DOMAIN_GAP_MS = 250;
 const DAILY_DISCOVERY_LIMIT = 40;
 
-const BLOCKED_SEARCH_HOSTS = new Set([
-  'linkedin.com',
-  'www.linkedin.com',
-  'in.linkedin.com',
-  'indeed.com',
-  'www.indeed.com',
-  'naukri.com',
-  'www.naukri.com',
-  'glassdoor.com',
-  'www.glassdoor.com',
-  'glassdoor.co.in',
-  'duckduckgo.com',
-  'html.duckduckgo.com',
-  'google.com',
-  'www.google.com',
-  'youtube.com',
-  'www.youtube.com',
-  'facebook.com',
-  'www.facebook.com',
-  'twitter.com',
-  'x.com',
-  'instagram.com',
-  'wikipedia.org',
-  'en.wikipedia.org',
-  'ambitionbox.com',
-  'www.ambitionbox.com',
-]);
+const BLOCKED_SEARCH_DOMAIN_RE =
+  /(^|\.)(linkedin\.com|indeed\.(com|co\.in)|naukri\.com|naukriengineering\.com|glassdoor\.(com|co\.in)|ziprecruiter\.com|monster\.com|monsterindia\.com|simplyhired\.com|wellfound\.com|foundit\.in|ambitionbox\.com|internshala\.com|instahyre\.com|hirist\.(tech|com)|cutshort\.io|builtin\.com|dice\.com|acciojob\.com|shine\.com|timesjobs\.com|apna\.co|workindia\.in|freshersworld\.com|jobsora\.com|careerjet\.(com|co\.in)|jooble\.org|talent\.com|snaphunt\.com|placementindia\.com|hirect\.in|metaintro\.com|wearedistributed\.org|weekday\.works|turing\.com|andela\.com|crossover\.com|arc\.dev|flexjobs\.com|remoteok\.com|weworkremotely\.com|himalayas\.app|nodesk\.co|workingnomads\.com|jobgether\.com|lensa\.com|adzuna\.(com|in|co\.uk)|whatjobs\.com|postjobfree\.com|drjobapp\.com|naukrigulf\.com|bayt\.com|gulftalent\.com|monstergulf\.com|workatastartup\.com|levels\.fyi|echojobs\.io|cuvette\.tech|unstop\.com|joinsuperset\.com|expertia\.ai|mployee\.me|mycareernet\.co|swe\.org|remotive\.com|arbeitnow\.com|privateequityinternational\.com|mail\.google\.com|accounts\.google\.com|drive\.google\.com|geeksforgeeks\.org|shiksha\.com|coursera\.org|udemy\.com|reddit\.com|quora\.com|medium\.com|duckduckgo\.com|google\.com|youtube\.com|facebook\.com|instagram\.com|twitter\.com|x\.com|wikipedia\.org)$/i;
+
+const DEDICATED_ATS_HOST_RE =
+  /(greenhouse\.io|lever\.co|ashbyhq\.com|myworkdayjobs\.com|smartrecruiters\.com|icims\.com|taleo\.net|oraclecloud\.com|successfactors\.|bamboohr\.com|jobvite\.com|breezy\.hr|recruitee\.com|zohorecruit\.|keka\.com|darwinbox\.|freshteam\.com)/i;
+
+const GENERIC_NON_COMPANY_TITLE_RE = /^(search\s*for(?:\s+jobs)?|easy\s*apply|sign\s*in|log\s*in|home|careers|jobs|recruitment\s*scams|apply\s*now)$/i;
+
+function looksLikeThirdPartyAggregatorUrl(rawUrl = '', title = '', { allowDedicatedAts = true } = {}) {
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.toLowerCase();
+    const pathLower = u.pathname.toLowerCase();
+    if (BLOCKED_SEARCH_DOMAIN_RE.test(host)) return true;
+    if (/\.(css|js|png|jpg|jpeg|svg|gif|ico|woff2?)$/i.test(pathLower)) return true;
+    if (/\/(refreshfacet|recruitment-scams|login|signin|register)\b/i.test(pathLower)) return true;
+    if (/(cookiesettings|privacynotice|cookie-policy|privacy-policy|terms-of-use|accessibility|footer[a-z0-9]+url)/i.test(pathLower)) return true;
+    if (DEDICATED_ATS_HOST_RE.test(host)) return !allowDedicatedAts;
+    if (host === 'localhost' || host === '127.0.0.1') return false;
+
+    // Generic multi-company job board category/listing URL patterns (e.g. /jobs/full-stack-developer-jobs/noida)
+    if (
+      /(?:developer|engineer|designer|manager|intern|analyst|architect|full[-_]?stack|backend|frontend|software|mern|react|node|java|python)-jobs(?:\/|$)/i.test(pathLower) ||
+      /\/jobs\/listings\//i.test(pathLower) ||
+      /\/jobs-in-[a-z-]+/i.test(pathLower)
+    ) {
+      return true;
+    }
+
+    const pathMatch = pathLower.match(/-at-([a-z0-9-]{3,})(?:-[a-f0-9]{4,}|\/|$)/);
+    if (pathMatch) {
+      const targetSlug = pathMatch[1].replace(/[^a-z0-9]/g, '');
+      const cleanHost = host.replace(/[^a-z0-9]/g, '');
+      if (targetSlug.length >= 3 && !cleanHost.includes(targetSlug.slice(0, 6))) {
+        return true;
+      }
+    }
+
+    const titleStr = String(title || '').trim();
+    if (GENERIC_NON_COMPANY_TITLE_RE.test(titleStr.split(/[-|—–]/)[0].trim())) {
+      return true;
+    }
+    if (/^\d[\d,]*\+?\s+.*?\bjobs\b/i.test(titleStr) && !/^careers?\./i.test(host)) {
+      return true;
+    }
+    const titleMatch = titleStr.match(/\b(?:jobs?|role|developer|engineer|position)\s+(?:at|with)\s+([A-Za-z0-9][A-Za-z0-9&.\- ]{2,28})(?:\s*[|\-]|$)/i);
+    if (titleMatch) {
+      const companyWord = titleMatch[1].toLowerCase().replace(/[^a-z0-9]/g, '');
+      const cleanHost = host.replace(/[^a-z0-9]/g, '');
+      if (companyWord.length >= 4 && !cleanHost.includes(companyWord.slice(0, 5))) {
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
 
 export function isSafeHttpUrl(rawUrl) {
   try {
@@ -163,10 +195,17 @@ function extractCompanyNameFromOrigin(urlStr, pageTitle = '') {
     .split(/[-|—–:]/)[0]
     .replace(/\b(careers|jobs|home|hiring|official site)\b/gi, '')
     .trim();
-  if (cleanedTitle && cleanedTitle.length >= 2 && cleanedTitle.length <= 45) return cleanedTitle;
+  const looksLikeJobTitle =
+    /\b(developer|engineer|architect|manager|designer|analyst|intern|lead|specialist|consultant|full[- ]?stack|backend|frontend|software|java|react|node|python|job detail|position|search\s*for|easy\s*apply|sign\s*in)\b/i.test(
+      cleanedTitle,
+    );
+  if (cleanedTitle && !looksLikeJobTitle && cleanedTitle.length >= 2 && cleanedTitle.length <= 45) {
+    return cleanedTitle;
+  }
   try {
-    const host = new URL(urlStr).hostname.replace(/^www\./i, '');
-    const core = host.split('.')[0] || host;
+    const host = new URL(urlStr).hostname.replace(/^(www|careers?|jobs?|apply|hire|talent|work|search)\./i, '');
+    const parts = host.split('.').filter(Boolean);
+    const core = parts.length >= 3 && parts[0].length <= 5 ? parts[1] : parts[0] || host;
     return core.charAt(0).toUpperCase() + core.slice(1);
   } catch {
     return '';
@@ -246,7 +285,7 @@ function extractJsonLdJobPostings(html = '', pageUrl = '', companyFallback = '',
           typeof locAddr === 'string'
             ? locAddr
             : [locAddr?.addressLocality, locAddr?.addressRegion, locAddr?.addressCountry].filter(Boolean).join(', ') ||
-              (item.jobLocationType === 'TELECOMMUTE' ? 'Remote' : '');
+            (item.jobLocationType === 'TELECOMMUTE' ? 'Remote' : '');
         const salaryVal = item.baseSalary?.value;
         const salaryStr = salaryVal
           ? `${item.baseSalary?.currency || ''} ${salaryVal.minValue || salaryVal.value || ''}${salaryVal.maxValue ? `-${salaryVal.maxValue}` : ''}`.trim()
@@ -429,46 +468,91 @@ async function fetchAshbyBoard(boardName, meta = {}) {
   }
 }
 
-export async function searchCompaniesOnWeb(query, { maxResults = 6 } = {}) {
+export async function searchCompaniesOnWeb(query, { maxResults = 6, careerPagesOnly = false, locationHint = '', roleHint = '' } = {}) {
   const cleanQuery = String(query || '').trim();
-  if (!cleanQuery) return { ok: false, provider: 'none', urls: [], error: 'Empty query' };
+  if (!cleanQuery) return { ok: false, provider: 'none', urls: [], items: [], error: 'Empty query' };
 
-  const cacheKey = `search:${crypto.createHash('sha1').update(cleanQuery.toLowerCase()).digest('hex')}`;
+  const cacheSuffix = careerPagesOnly ? ':company_sites_v3' : '';
+  const cacheKey = `search:${crypto.createHash('sha1').update(`${cleanQuery.toLowerCase()}${cacheSuffix}`).digest('hex')}`;
   const cached = getCachedSearch(cacheKey);
   if (cached) {
-    return { ok: true, provider: 'cache', urls: cached.slice(0, maxResults), fromCache: true };
+    const normalizedItems = cached
+      .slice(0, maxResults)
+      .map((entry) =>
+        typeof entry === 'string'
+          ? { url: entry, title: '', snippet: '' }
+          : { url: entry.url || '', title: entry.title || '', snippet: entry.snippet || '' },
+      )
+      .filter((entry) => entry.url);
+    return {
+      ok: normalizedItems.length > 0,
+      provider: 'cache',
+      urls: normalizedItems.map((entry) => entry.url),
+      items: normalizedItems,
+      fromCache: true,
+    };
   }
 
   const urls = [];
+  const items = [];
   const seenHosts = new Set();
-  const addUrl = (rawUrl) => {
+  const addUrl = (rawUrl, meta = {}) => {
     if (!isSafeHttpUrl(rawUrl)) return;
     try {
       const u = new URL(rawUrl);
       const host = u.hostname.toLowerCase();
       const ats = detectAtsFromUrl(rawUrl);
-      if (BLOCKED_SEARCH_HOSTS.has(host) && !ats) return;
+      if (
+        (BLOCKED_SEARCH_DOMAIN_RE.test(host) ||
+          looksLikeThirdPartyAggregatorUrl(rawUrl, meta.title, { allowDedicatedAts: !careerPagesOnly })) &&
+        (!ats || careerPagesOnly)
+      ) {
+        return;
+      }
       const dedupeKey = ats ? `${ats.provider}:${ats.slug}` : `${u.origin}${u.pathname}`;
       if (seenHosts.has(dedupeKey)) return;
       seenHosts.add(dedupeKey);
       urls.push(rawUrl);
+      items.push({
+        url: rawUrl,
+        title: String(meta.title || '').trim(),
+        snippet: String(meta.snippet || '').trim(),
+      });
     } catch {
       // ignore
     }
   };
 
   let provider = 'duckduckgo_html';
+  let errorDetail = null;
+  const startSearchMs = Date.now();
+  const cleanLocHint = String(locationHint || '').split(/[,/|]+/)[0]?.trim() || '';
+  const cleanRoleHint = String(roleHint || cleanQuery).trim();
+  const serperQueries = careerPagesOnly
+    ? [
+        `${cleanQuery} (site:careers.* OR inurl:/careers) -inurl:-jobs -site:linkedin.com -site:naukri.com -site:indeed.com -site:glassdoor.com -site:myworkdayjobs.com -site:smartrecruiters.com -site:lever.co -site:greenhouse.io -site:ashbyhq.com -site:swe.org -site:metaintro.com -site:mployee.me -site:mycareernet.co -site:wearedistributed.org -site:wellfound.com -site:ambitionbox.com`,
+        `${cleanLocHint ? `"${cleanLocHint}" ` : ''}${cleanRoleHint} ("careers" OR "join our team" OR "open positions") "apply" -site:linkedin.com -site:naukri.com -site:indeed.com -site:glassdoor.com -site:myworkdayjobs.com -site:smartrecruiters.com -site:lever.co -site:greenhouse.io -site:ashbyhq.com -site:swe.org -site:mployee.me -site:mycareernet.co`,
+      ]
+    : [`${cleanQuery} careers hiring`];
   try {
     if (process.env.SERPER_API_KEY) {
       provider = 'serper';
-      const res = await safeFetch('https://google.serper.dev/search', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-API-KEY': process.env.SERPER_API_KEY },
-        body: JSON.stringify({ q: `${cleanQuery} careers OR "open positions"`, num: maxResults * 2 }),
-      });
-      if (res.ok) {
-        const data = await res.json().catch(() => ({}));
-        for (const item of data?.organic || []) addUrl(item.link);
+      const serperResponses = await Promise.all(
+        serperQueries.map((q) =>
+          safeFetch('https://google.serper.dev/search', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-API-KEY': process.env.SERPER_API_KEY },
+            body: JSON.stringify({ q, num: careerPagesOnly ? 15 : 10 }),
+          }),
+        ),
+      );
+      for (const res of serperResponses) {
+        if (res.ok) {
+          const data = await res.json().catch(() => ({}));
+          for (const item of data?.organic || []) addUrl(item.link, { title: item.title, snippet: item.snippet });
+        } else if (!errorDetail) {
+          errorDetail = `Serper HTTP ${res.status}`;
+        }
       }
     } else if (process.env.BRAVE_SEARCH_API_KEY) {
       provider = 'brave';
@@ -478,7 +562,9 @@ export async function searchCompaniesOnWeb(query, { maxResults = 6 } = {}) {
       );
       if (res.ok) {
         const data = await res.json().catch(() => ({}));
-        for (const item of data?.web?.results || []) addUrl(item.url);
+        for (const item of data?.web?.results || []) addUrl(item.url, { title: item.title, snippet: item.description });
+      } else {
+        errorDetail = `Brave HTTP ${res.status}`;
       }
     } else {
       const res = await safeFetch(
@@ -497,21 +583,50 @@ export async function searchCompaniesOnWeb(query, { maxResults = 6 } = {}) {
           } catch {
             // ignore
           }
-          addUrl(target);
+          addUrl(target, { title: l.label });
         }
       }
     }
   } catch (err) {
-    return { ok: false, provider, urls: [], error: err?.message || 'Web search unavailable' };
+    recordAiUsage({
+      provider,
+      model: provider,
+      operation: 'company_web_search',
+      status: 'failed',
+      latencyMs: Date.now() - startSearchMs,
+      errorMessage: err?.message || 'Web search unavailable',
+    });
+    return { ok: false, provider, urls: [], items: [], error: err?.message || 'Web search unavailable' };
   }
 
-  if (urls.length) {
-    setCachedSearch(cacheKey, cleanQuery, provider, urls, 30);
+  recordAiUsage({
+    provider,
+    model: provider === 'serper' ? 'google-serper' : provider,
+    operation: 'company_web_search',
+    status: errorDetail ? 'failed' : 'success',
+    latencyMs: Date.now() - startSearchMs,
+    errorMessage: errorDetail || '',
+  });
+
+  if (items.length) {
+    setCachedSearch(cacheKey, cleanQuery, provider, items, 30);
   }
-  return { ok: urls.length > 0, provider, urls: urls.slice(0, maxResults), fromCache: false };
+  return {
+    ok: urls.length > 0,
+    provider,
+    urls: urls.slice(0, maxResults),
+    items: items.slice(0, maxResults),
+    fromCache: false,
+    error: errorDetail,
+  };
 }
 
 export async function crawlCompanyCareerSite(companyUrl, hints = {}) {
+  const targetLocTokens = String(hints.targetLocation || '')
+    .toLowerCase()
+    .split(/[,/|]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 2);
   const result = {
     companyWebsite: '',
     companyName: String(hints.companyName || '').trim(),
@@ -519,6 +634,7 @@ export async function crawlCompanyCareerSite(companyUrl, hints = {}) {
     careersUrl: '',
     jobs: [],
     checkedUrls: [],
+    siteTextMatchedLocation: false,
     errors: [],
   };
 
@@ -561,6 +677,9 @@ export async function crawlCompanyCareerSite(companyUrl, hints = {}) {
   const homeTitle = extractTitleTag(homeHtml);
   const homeDesc = extractMetaDescription(homeHtml);
   const homeText = stripHtml(homeHtml);
+  if (targetLocTokens.length && targetLocTokens.some((tok) => `${homeTitle} ${homeText}`.toLowerCase().includes(tok))) {
+    result.siteTextMatchedLocation = true;
+  }
   if (!result.companyName) result.companyName = extractCompanyNameFromOrigin(origin, homeTitle);
   result.industry = extractIndustryHint(`${homeTitle} ${homeDesc} ${homeText.slice(0, 1500)}`);
 
@@ -624,6 +743,8 @@ export async function crawlCompanyCareerSite(companyUrl, hints = {}) {
       }
       if (new URL(l.url).origin !== origin) continue;
       if (seenUrls.has(l.url)) continue;
+      if (/(cookiesettings|privacynotice|cookie-policy|privacy-policy|terms-of-use|accessibility|sitemap|footer[a-z0-9]+url)/i.test(l.url)) continue;
+      if (/(cookie\s*settings|privacy\s*notice|terms\s*(?:&|and)?\s*conditions)/i.test(l.label)) continue;
       if (
         (jobDetailRegex.test(l.url) || (l.label.length >= 6 && l.label.length <= 90 && /developer|engineer|designer|manager|intern|analyst|architect|lead|ai|ml|stack/i.test(l.label))) &&
         candidateJobLinks.length < 8
@@ -636,92 +757,124 @@ export async function crawlCompanyCareerSite(companyUrl, hints = {}) {
 
   inspectPageForJobs(homeHtml, companyUrl);
 
-  for (const cUrl of careerPages) {
-    try {
-      const res = await safeFetch(cUrl);
-      if (!res.ok) continue;
-      const html = await res.text();
-      result.checkedUrls.push(cUrl);
-      if (!result.careersUrl && careerRegex.test(cUrl)) result.careersUrl = cUrl;
-      inspectPageForJobs(html, cUrl);
-    } catch {
-      // ignore unreachable career route
-    }
+  await Promise.all(
+    careerPages.map(async (cUrl) => {
+      try {
+        const res = await safeFetch(cUrl, { signal: AbortSignal.timeout(4500) }, 0);
+        if (!res.ok) return;
+        const html = await res.text();
+        result.checkedUrls.push(cUrl);
+        if (!result.careersUrl && careerRegex.test(cUrl)) result.careersUrl = cUrl;
+        inspectPageForJobs(html, cUrl);
+      } catch {
+        // ignore unreachable career route
+      }
+    }),
+  );
+
+  // 3) Visit individual HTML job posting pages in parallel (prioritizing target location links, max 8)
+  if (targetLocTokens.length) {
+    candidateJobLinks.sort((a, b) => {
+      const aHit = targetLocTokens.some((t) => `${a.url} ${a.label}`.toLowerCase().includes(t)) ? 1 : 0;
+      const bHit = targetLocTokens.some((t) => `${b.url} ${b.label}`.toLowerCase().includes(t)) ? 1 : 0;
+      return bHit - aHit;
+    });
   }
-
-  // 3) Visit individual HTML job posting pages (max 6)
-  for (const item of candidateJobLinks.slice(0, 6)) {
-    if (item.ats) {
-      const fn =
-        item.ats.provider === 'greenhouse'
-          ? fetchGreenhouseBoard
-          : item.ats.provider === 'lever'
-            ? fetchLeverSite
-            : fetchAshbyBoard;
-      const atsRes = await fn(item.ats.slug, {
-        company: result.companyName || item.ats.slug,
-        companyWebsite: origin,
-        careersUrl: item.careersUrl,
-        industry: result.industry,
-      });
-      result.jobs.push(...(atsRes.jobs || []));
-      continue;
-    }
-
-    try {
-      const res = await safeFetch(item.url);
-      if (!res.ok) continue;
-      const html = await res.text();
-      result.checkedUrls.push(item.url);
-      const ld = extractJsonLdJobPostings(html, item.url, result.companyName, origin);
-      if (ld.length) {
-        result.jobs.push(...ld.map((j) => ({ ...j, careersUrl: j.careersUrl || item.careersUrl || result.careersUrl })));
-        continue;
+  await Promise.all(
+    candidateJobLinks.slice(0, 8).map(async (item) => {
+      if (item.ats) {
+        const fn =
+          item.ats.provider === 'greenhouse'
+            ? fetchGreenhouseBoard
+            : item.ats.provider === 'lever'
+              ? fetchLeverSite
+              : fetchAshbyBoard;
+        const atsRes = await fn(item.ats.slug, {
+          company: result.companyName || item.ats.slug,
+          companyWebsite: origin,
+          careersUrl: item.careersUrl,
+          industry: result.industry,
+        });
+        result.jobs.push(...(atsRes.jobs || []));
+        return;
       }
 
-      const text = stripHtml(html);
-      if (text.length < 80 || !/(responsibilit|requirement|qualification|experience|skills|apply)/i.test(text)) {
-        continue;
+      try {
+        const res = await safeFetch(item.url, { signal: AbortSignal.timeout(4500) }, 0);
+        if (!res.ok) return;
+        const html = await res.text();
+        result.checkedUrls.push(item.url);
+        const ld = extractJsonLdJobPostings(html, item.url, result.companyName, origin);
+        if (ld.length) {
+          result.jobs.push(...ld.map((j) => ({ ...j, careersUrl: j.careersUrl || item.careersUrl || result.careersUrl })));
+          return;
+        }
+
+        const text = stripHtml(html);
+        if (targetLocTokens.length && targetLocTokens.some((tok) => `${item.url} ${text}`.toLowerCase().includes(tok))) {
+          result.siteTextMatchedLocation = true;
+        }
+        if (text.length < 80 || !/(responsibilit|requirement|qualification|experience|skills|apply)/i.test(text)) {
+          return;
+        }
+        const h1Match = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
+        const extractedTitle = (h1Match ? stripHtml(h1Match[1]) : '') || item.label || extractTitleTag(html);
+        if (!extractedTitle || /^(careers|jobs|home|about|contact)$/i.test(extractedTitle.trim())) return;
+
+        const applyLink = extractLinksFromHtml(html, item.url).find((l) =>
+          /(apply|fill\s*form|submit\s*application|typeform|docs\.google\.com\/forms)/i.test(`${l.label} ${l.url}`),
+        );
+        const locMatch = text.match(/(?:location|based in|office)\s*[:\-]\s*([^\n|]{2,60})/i);
+        const idMatch = text.match(/(?:job\s*id|req(?:uisition)?\s*(?:id|#|no\.?))\s*[:\-#]*\s*([A-Za-z0-9_-]{2,24})/i);
+        const typeMatch = text.match(/\b(full[- ]?time|part[- ]?time|contract|internship)\b/i);
+        const modeMatch = text.match(/\b(remote|hybrid|on[- ]?site|onsite)\b/i);
+
+        result.jobs.push({
+          source: 'Company Career Page',
+          externalId: idMatch ? idMatch[1].trim() : '',
+          title: extractedTitle.slice(0, 120),
+          company: result.companyName,
+          companyWebsite: origin,
+          careersUrl: result.careersUrl || item.careersUrl || companyUrl,
+          industry: result.industry,
+          location: locMatch ? locMatch[1].trim() : '',
+          employmentType: typeMatch ? typeMatch[1].trim() : '',
+          workMode: modeMatch ? modeMatch[1].trim().toLowerCase().replace('on-site', 'onsite') : '',
+          salary: '',
+          publishedAt: '',
+          jobUrl: item.url,
+          applicationUrl: applyLink?.url || item.url,
+          jdText: text.slice(0, 20000),
+        });
+      } catch {
+        // skip failed job detail
       }
-      const h1Match = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
-      const extractedTitle = (h1Match ? stripHtml(h1Match[1]) : '') || item.label || extractTitleTag(html);
-      if (!extractedTitle || /^(careers|jobs|home|about|contact)$/i.test(extractedTitle.trim())) continue;
+    }),
+  );
 
-      const applyLink = extractLinksFromHtml(html, item.url).find((l) => /apply/i.test(l.label) || /apply/i.test(l.url));
-      const locMatch = text.match(/(?:location|based in|office)\s*[:\-]\s*([^\n|]{2,60})/i);
-      const idMatch = text.match(/(?:job\s*id|req(?:uisition)?\s*(?:id|#|no\.?))\s*[:\-#]*\s*([A-Za-z0-9_-]{2,24})/i);
-      const typeMatch = text.match(/\b(full[- ]?time|part[- ]?time|contract|internship)\b/i);
-      const modeMatch = text.match(/\b(remote|hybrid|on[- ]?site|onsite)\b/i);
-
-      result.jobs.push({
-        source: 'Company Career Page',
-        externalId: idMatch ? idMatch[1].trim() : '',
-        title: extractedTitle.slice(0, 120),
-        company: result.companyName,
-        companyWebsite: origin,
-        careersUrl: result.careersUrl || item.careersUrl || companyUrl,
-        industry: result.industry,
-        location: locMatch ? locMatch[1].trim() : '',
-        employmentType: typeMatch ? typeMatch[1].trim() : '',
-        workMode: modeMatch ? modeMatch[1].trim().toLowerCase().replace('on-site', 'onsite') : '',
-        salary: '',
-        publishedAt: '',
-        jobUrl: item.url,
-        applicationUrl: applyLink?.url || item.url,
-        jdText: text.slice(0, 20000),
-      });
-    } catch {
-      // skip failed job detail
-    }
-  }
-
-  // Deduplicate within site
+  // Deduplicate within site & drop third-party multi-company aggregators
   const seenJobUrls = new Set();
   result.jobs = result.jobs.filter((j) => {
     if (!j.jobUrl || seenJobUrls.has(j.jobUrl)) return false;
     seenJobUrls.add(j.jobUrl);
     return true;
   });
+
+  if (origin && !DEDICATED_ATS_HOST_RE.test(origin) && !/localhost|127\.0\.0\.1/i.test(origin)) {
+    const distinctExternalCompanies = new Set(
+      result.jobs
+        .map((j) => String(j.company || '').toLowerCase().replace(/[^a-z0-9]/g, ''))
+        .filter((c) => c.length >= 3),
+    );
+    const originNorm = origin.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const unrelatedCompanies = Array.from(distinctExternalCompanies).filter(
+      (c) => !originNorm.includes(c.slice(0, 5)),
+    );
+    if (unrelatedCompanies.length >= 2) {
+      result.jobs = [];
+      result.errors.push('Skipped multi-company job board aggregator');
+    }
+  }
 
   return result;
 }
@@ -736,6 +889,7 @@ export async function discoverAndQueueJobs({
   enrichContacts = true,
   companyUrls = [],
   includeWebDiscovery = true,
+  careerPagesOnly = false,
   onProgress = null,
 }) {
   const limit = Math.max(1, Math.min(20, Number(maxJobs || 5)));
@@ -743,38 +897,53 @@ export async function discoverAndQueueJobs({
   const topSkills = Array.isArray(profile?.skills) ? profile.skills.slice(0, 3).join(' ') : '';
   const config = getUserSourceConfig(userId);
   const minMatchScore = Number(filters.minMatchScore ?? filters.minScore ?? 0);
+  recordUserActivity(userId, { eventType: 'job_search_started', feature: 'job_discovery', meta: { query: role, careerPagesOnly } });
 
   const sourceTasks = [];
-  if (config.sources.includes('remotive')) {
+  if (!careerPagesOnly && config.sources.includes('remotive')) {
     sourceTasks.push(fetchRemotiveJobs(role));
   }
-  if (config.sources.includes('arbeitnow')) {
+  if (!careerPagesOnly && config.sources.includes('arbeitnow')) {
     sourceTasks.push(fetchArbeitnowJobs());
   }
-  if (config.sources.includes('greenhouse')) {
+  const usePresetAtsBoards = !careerPagesOnly || !includeWebDiscovery;
+  if (usePresetAtsBoards && config.sources.includes('greenhouse')) {
     for (const board of config.greenhouseBoards) {
       sourceTasks.push(fetchGreenhouseBoard(board));
     }
   }
-  if (config.sources.includes('lever')) {
+  if (usePresetAtsBoards && config.sources.includes('lever')) {
     for (const site of config.leverSites) {
       sourceTasks.push(fetchLeverSite(site));
     }
   }
-  if (config.sources.includes('ashby')) {
+  if (usePresetAtsBoards && config.sources.includes('ashby')) {
     for (const board of config.ashbyBoards) {
       sourceTasks.push(fetchAshbyBoard(board));
     }
   }
 
   const targetCompanySites = Array.isArray(companyUrls) ? [...companyUrls] : [];
-  let webSearchInfo = { provider: 'disabled', urls: [], ok: false };
-  if (includeWebDiscovery && config.sources.length > 0 && targetCompanySites.length < 4) {
-    const searchQ = [role, topSkills, filters.location || profile?.personal?.preferredLocations || '']
-      .filter(Boolean)
-      .join(' ')
-      .trim();
-    webSearchInfo = await searchCompaniesOnWeb(searchQ, { maxResults: 4 });
+  let webSearchInfo = { provider: 'disabled', urls: [], items: [], ok: false };
+  const webMetaByUrl = new Map();
+  const locQuery = String(filters.location || profile?.personal?.preferredLocations || '').trim();
+  const empQuery = String(filters.employmentType || '').trim();
+  const modeQuery = String(filters.workMode || '').trim();
+  const queryParts = [role, empQuery, modeQuery, locQuery].filter(Boolean);
+  if (!locQuery && !empQuery && !modeQuery && topSkills) queryParts.push(topSkills);
+  const searchQ = queryParts.join(' ').trim();
+
+  if (includeWebDiscovery && (careerPagesOnly || config.sources.length > 0) && targetCompanySites.length < 4) {
+    webSearchInfo = await searchCompaniesOnWeb(searchQ, {
+      maxResults: careerPagesOnly ? 14 : 8,
+      careerPagesOnly,
+      locationHint: locQuery,
+      roleHint: role,
+    });
+    for (const item of webSearchInfo.items || []) {
+      webMetaByUrl.set(item.url, item);
+      if (!targetCompanySites.includes(item.url)) targetCompanySites.push(item.url);
+    }
     for (const u of webSearchInfo.urls || []) {
       if (!targetCompanySites.includes(u)) targetCompanySites.push(u);
     }
@@ -783,17 +952,90 @@ export async function discoverAndQueueJobs({
   const results = await Promise.all(sourceTasks);
   const sourceStatus = results.map((r) => ({ source: r.source, ok: r.ok, count: r.jobs.length, error: r.error || null }));
 
+  const locTokensPre = String(filters.location || '')
+    .toLowerCase()
+    .split(/[,/|]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 2);
+
   if (targetCompanySites.length) {
     let crawledJobsCount = 0;
     const crawlErrors = [];
-    for (const siteUrl of targetCompanySites.slice(0, 5)) {
-      const crawled = await crawlCompanyCareerSite(siteUrl);
-      crawledJobsCount += crawled.jobs.length;
+    const crawlTargets = targetCompanySites.slice(0, careerPagesOnly ? 12 : 8);
+    const crawlWithTimeout = (siteUrl) =>
+      Promise.race([
+        crawlCompanyCareerSite(siteUrl, { targetLocation: filters.location || locQuery }),
+        new Promise((resolve) =>
+          setTimeout(
+            () => resolve({ companyWebsite: '', companyName: '', careersUrl: siteUrl, jobs: [], siteTextMatchedLocation: false, errors: ['Timeout loading career site'] }),
+            10000,
+          ),
+        ),
+      ]);
+    const crawlResults = await Promise.all(crawlTargets.map((siteUrl) => crawlWithTimeout(siteUrl)));
+    crawlResults.forEach((crawled, idx) => {
+      const siteUrl = crawlTargets[idx];
+      const errText = crawled.errors.join(' ');
+      if (crawled.jobs.length > 0) {
+        crawledJobsCount += crawled.jobs.length;
+        if (crawled.errors.length) crawlErrors.push(...crawled.errors);
+        results.push({ source: 'Company Career Page', ok: true, jobs: crawled.jobs });
+        return;
+      }
+
       if (crawled.errors.length) crawlErrors.push(...crawled.errors);
-      results.push({ source: 'Company Career Page', ok: crawled.jobs.length > 0, jobs: crawled.jobs });
-    }
+      const isHardNotFound = /\bHTTP (404|410)\b|Invalid or blocked/i.test(errText);
+      const meta = webMetaByUrl.get(siteUrl);
+      if (!isHardNotFound && meta && (meta.title || meta.snippet)) {
+        try {
+          const parsedUrl = new URL(siteUrl);
+          const origin = parsedUrl.origin;
+          const companyName = crawled.companyName || extractCompanyNameFromOrigin(origin, meta.title);
+          const combinedSnippet = `${meta.title} ${meta.snippet} ${siteUrl}`;
+          const matchedLocTok = locTokensPre.find((tok) => combinedSnippet.toLowerCase().includes(tok));
+          const displayLocation = matchedLocTok
+            ? matchedLocTok.replace(/\b\w/g, (c) => c.toUpperCase())
+            : crawled.siteTextMatchedLocation && locTokensPre[0]
+              ? locTokensPre[0].replace(/\b\w/g, (c) => c.toUpperCase())
+              : '';
+          const noteReason = /\bHTTP 403\b/i.test(errText)
+            ? 'Direct bot access restricted (HTTP 403); verified via web search for this career portal.'
+            : 'Career portal renders listings via client-side JavaScript; inspect open roles directly on the company page.';
+          const empSnippetMatch = combinedSnippet.match(/\b(full[- ]?time|part[- ]?time|contract|internship|intern)\b/i);
+          const modeSnippetMatch = combinedSnippet.match(/\b(remote|hybrid|on[- ]?site|onsite)\b/i);
+          const fallbackEmp = empSnippetMatch
+            ? (/^intern$/i.test(empSnippetMatch[1]) ? 'Internship' : empSnippetMatch[1].replace(/\s+/g, '-'))
+            : '';
+          const fallbackMode = modeSnippetMatch ? modeSnippetMatch[1].toLowerCase().replace('on-site', 'onsite') : '';
+          const fallbackJob = {
+            source: 'Company Career Page',
+            externalId: `portal_${crypto.createHash('sha1').update(siteUrl).digest('hex').slice(0, 12)}`,
+            title: String(meta.title || `${companyName} Careers`).slice(0, 140),
+            company: companyName,
+            companyWebsite: origin,
+            careersUrl: crawled.careersUrl || siteUrl,
+            industry: crawled.industry || '',
+            location: displayLocation,
+            discoveredViaLocationSearch: Boolean(locTokensPre.length),
+            discoveredViaTypeSearch: Boolean(empQuery || modeQuery),
+            portalFallback: true,
+            employmentType: fallbackEmp,
+            workMode: fallbackMode,
+            salary: '',
+            publishedAt: '',
+            jobUrl: siteUrl,
+            applicationUrl: siteUrl,
+            jdText: [meta.title, meta.snippet, `Career portal: ${siteUrl}`, noteReason].filter(Boolean).join('\n'),
+          };
+          crawledJobsCount += 1;
+          results.push({ source: 'Company Career Page', ok: true, jobs: [fallbackJob] });
+        } catch {
+          // ignore malformed URL
+        }
+      }
+    });
     sourceStatus.push({
-      source: `Company Career Pages (${targetCompanySites.length} visited via ${webSearchInfo.provider})`,
+      source: `Company Career Pages (${crawlTargets.length} visited via ${webSearchInfo.provider})`,
       ok: crawledJobsCount > 0,
       count: crawledJobsCount,
       error: crawlErrors[0] || null,
@@ -805,7 +1047,7 @@ export async function discoverAndQueueJobs({
   }
 
   const combined = results.flatMap((r) => r.jobs || []);
-  const locFilter = String(filters.location || '').trim().toLowerCase();
+  const locTokens = locTokensPre;
   const empFilter = String(filters.employmentType || '').trim().toLowerCase();
   const modeFilter = String(filters.workMode || '').trim().toLowerCase();
   const expFilter = String(filters.experience || '').trim().toLowerCase();
@@ -815,6 +1057,10 @@ export async function discoverAndQueueJobs({
     .filter(Boolean);
   const maxAgeDays = Number(filters.postedWithinDays || 0);
   const cutoffMs = maxAgeDays > 0 ? Date.now() - maxAgeDays * 24 * 60 * 60 * 1000 : 0;
+  const roleWords = String(role || '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3);
 
   const scored = combined
     .filter((job) => job.title && job.jdText && job.jobUrl)
@@ -826,13 +1072,41 @@ export async function discoverAndQueueJobs({
       }),
     }))
     .filter((job) => {
+      if (careerPagesOnly && looksLikeThirdPartyAggregatorUrl(job.jobUrl, job.title, { allowDedicatedAts: false })) {
+        return false;
+      }
+      if (careerPagesOnly && GENERIC_NON_COMPANY_TITLE_RE.test(String(job.company || '').trim())) {
+        return false;
+      }
+      const portalSnippetHit =
+        job.portalFallback &&
+        (roleWords.some((w) => `${job.title} ${job.jdText}`.toLowerCase().includes(w)) ||
+          (job.analysis.keywords || []).length > 0);
       if (minMatchScore > 0 && job.analysis.score < minMatchScore) return false;
-      if (job.analysis.score < 5) return false;
-      if (locFilter && !job.location.toLowerCase().includes(locFilter)) return false;
-      if (empFilter && !job.employmentType.toLowerCase().includes(empFilter)) return false;
+      if (job.analysis.score < 5 && !(portalSnippetHit && minMatchScore <= 0)) return false;
+      if (locTokens.length) {
+        const jobLocHay = `${job.location} ${job.workMode || ''}`.toLowerCase();
+        const deepLocHay = `${jobLocHay} ${job.jobUrl} ${job.title} ${job.jdText}`.toLowerCase();
+        const matchedTok = locTokens.find((tok) => deepLocHay.includes(tok));
+        if (!matchedTok) return false;
+        if (!job.location) {
+          job.location = matchedTok.replace(/\b\w/g, (c) => c.toUpperCase());
+        }
+      }
+      if (empFilter) {
+        const norm = (v) => String(v || '').toLowerCase().replace(/[^a-z]/g, '');
+        const empHay = norm(`${job.employmentType} ${job.title}`);
+        const targetEmp = norm(empFilter).replace(/ship$/, '');
+        const allowsPortalEmpHint = job.portalFallback && job.discoveredViaTypeSearch && !job.employmentType;
+        if (!allowsPortalEmpHint && !empHay.includes(targetEmp)) return false;
+      }
       if (modeFilter) {
-        const wm = `${job.workMode || ''} ${job.analysis.detectedWorkMode || ''} ${job.location} ${job.employmentType}`.toLowerCase();
-        if (!wm.includes(modeFilter)) return false;
+        const wm = `${job.workMode || ''} ${job.analysis.detectedWorkMode || ''} ${job.location} ${job.employmentType}`
+          .toLowerCase()
+          .replace(/on-site/g, 'onsite');
+        const targetMode = modeFilter.replace(/on-site/g, 'onsite');
+        const allowsPortalModeHint = job.portalFallback && job.discoveredViaTypeSearch && !job.workMode;
+        if (!allowsPortalModeHint && !wm.includes(targetMode)) return false;
       }
       if (expFilter && !`${job.analysis.facts?.experienceRequirement || ''} ${job.title}`.toLowerCase().includes(expFilter)) {
         return false;
@@ -872,7 +1146,7 @@ export async function discoverAndQueueJobs({
   const selected = deduped.slice(0, limit);
   const processed = [];
 
-  for (const { raw: job, saved: savedJob } of selected) {
+  const processSelectedJob = async ({ raw: job, saved: savedJob }) => {
     try {
       if (queueToOutreach) {
         const res = await executeCareerAgent({
@@ -912,6 +1186,7 @@ export async function discoverAndQueueJobs({
           location: job.location,
           salary: savedJob.salary,
           jobUrl: job.jobUrl,
+          applicationUrl: savedJob.applicationUrl || job.applicationUrl || job.jobUrl,
           companyWebsite: res.emailDraft?.companyWebsite || job.companyWebsite || '',
           careersUrl: res.outreachItem?.careersUrl || job.careersUrl || '',
           matchScore: res.analysis?.score ?? job.analysis.score,
@@ -927,19 +1202,22 @@ export async function discoverAndQueueJobs({
           providerUsed: res.providerUsed,
         });
       } else if (enrichContacts) {
+        const cleanCompanyName = GENERIC_NON_COMPANY_TITLE_RE.test(String(job.company || '').trim()) ? '' : job.company;
         const contact = await enrichCompanyContacts({
           userId,
-          company: job.company,
+          company: cleanCompanyName,
           jobTitle: job.title,
           jobLocation: job.location,
           companyWebsite: job.companyWebsite || '',
           jdText: job.jdText,
           jobUrl: job.jobUrl,
         });
+        const validContactCareers =
+          contact.careersUrl && !looksLikeThirdPartyAggregatorUrl(contact.careersUrl) ? contact.careersUrl : '';
         const updated = upsertJobForUser(userId, {
           ...savedJob,
           companyWebsite: contact.companyWebsite || job.companyWebsite || '',
-          careersUrl: contact.careersUrl || job.careersUrl || '',
+          careersUrl: validContactCareers || job.careersUrl || '',
           contactFormUrl: contact.contactFormUrl || '',
           recipientEmail: contact.primaryEmail || '',
           recipientPhone: contact.primaryPhone || '',
@@ -957,6 +1235,7 @@ export async function discoverAndQueueJobs({
           location: updated.location,
           salary: updated.salary,
           jobUrl: updated.jobUrl,
+          applicationUrl: updated.applicationUrl || job.applicationUrl || updated.jobUrl,
           companyWebsite: updated.companyWebsite,
           careersUrl: updated.careersUrl,
           matchScore: updated.matchScore,
@@ -966,10 +1245,34 @@ export async function discoverAndQueueJobs({
           contactSourceUrl: updated.contactSourceUrl,
           discoveryStatus: updated.discoveryStatus,
         });
+      } else {
+        processed.push({
+          jobId: savedJob.id,
+          title: savedJob.title,
+          company: savedJob.company,
+          platform: savedJob.source,
+          location: savedJob.location,
+          salary: savedJob.salary,
+          jobUrl: savedJob.jobUrl,
+          applicationUrl: savedJob.applicationUrl || job.applicationUrl || savedJob.jobUrl,
+          companyWebsite: savedJob.companyWebsite,
+          careersUrl: savedJob.careersUrl,
+          matchScore: savedJob.matchScore,
+          recipientEmail: savedJob.recipientEmail || '',
+          recipientPhone: savedJob.recipientPhone || '',
+          contactType: savedJob.contactType || 'none',
+          contactSourceUrl: savedJob.contactSourceUrl || '',
+          discoveryStatus: savedJob.discoveryStatus || 'application_link_only',
+        });
       }
     } catch (err) {
       console.error(`[AlignCV Discovery] Skipping ${job.title}:`, err?.message || err);
     }
+  };
+
+  const batchSize = 4;
+  for (let i = 0; i < selected.length; i += batchSize) {
+    await Promise.all(selected.slice(i, i + batchSize).map(processSelectedJob));
   }
 
   if (deduped.length > 0) {
@@ -979,6 +1282,11 @@ export async function discoverAndQueueJobs({
       message: `${processed.length} job${processed.length === 1 ? '' : 's'} enriched with contact research and saved to AI Job Discovery.`,
       meta: { query: role, matchedCount: deduped.length, queuedCount: processed.length },
     });
+    recordUserActivity(userId, {
+      eventType: 'job_matched',
+      feature: 'job_discovery',
+      meta: { query: role, matchedCount: deduped.length },
+    });
   }
 
   recordAuditEvent(userId, {
@@ -986,6 +1294,11 @@ export async function discoverAndQueueJobs({
     entityType: 'jobs',
     summary: `Scanned ${combined.length} jobs for "${role}", matched ${deduped.length}, processed ${processed.length}`,
     meta: { sourceStatus, minMatchScore },
+  });
+  recordUserActivity(userId, {
+    eventType: 'job_search_completed',
+    feature: 'job_discovery',
+    meta: { query: role, totalScanned: combined.length, matchedCount: deduped.length },
   });
 
   return {
@@ -1028,6 +1341,7 @@ export function startDiscoveryBackgroundJob({
   queueToOutreach = true,
   companyUrls = [],
   includeWebDiscovery = true,
+  careerPagesOnly = false,
 }) {
   const schedule = getDiscoveryScheduleForUser(userId);
   if (schedule.dailyRunsCount >= DAILY_DISCOVERY_LIMIT) {
@@ -1050,6 +1364,7 @@ export function startDiscoveryBackgroundJob({
         queueToOutreach,
         companyUrls,
         includeWebDiscovery,
+        careerPagesOnly,
         onProgress: (p) => updateDiscoveryJob(jobRecord.id, userId, p),
       });
       touchScheduleRun(userId, { status: 'completed', foundCount: res.matchedCount });

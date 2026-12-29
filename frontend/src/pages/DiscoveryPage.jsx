@@ -15,9 +15,11 @@ import {
   Loader2,
   Mail,
   MapPin,
+  Phone,
   RefreshCw,
   Send,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react';
 import { api } from '../services/api.js';
@@ -75,7 +77,9 @@ export default function DiscoveryPage({
   const [savingSchedule, setSavingSchedule] = useState(false);
 
   const [discoverQuery, setDiscoverQuery] = useState(profile?.personal?.role || 'Full Stack Developer');
+  const [discoverLocation, setDiscoverLocation] = useState(profile?.personal?.preferredLocations || profile?.personal?.location || '');
   const [companyUrlsInput, setCompanyUrlsInput] = useState('');
+  const [careerPagesOnly, setCareerPagesOnly] = useState(false);
   const [discoverJob, setDiscoverJob] = useState(null);
   const [discovering, setDiscovering] = useState(false);
 
@@ -160,8 +164,7 @@ export default function DiscoveryPage({
     return () => clearInterval(timer);
   }, [discoverJob?.id, discoverJob?.status]);
 
-  const handleStartDiscovery = async (e) => {
-    e.preventDefault();
+  const launchDiscovery = async (forceCareerPagesOnly = careerPagesOnly) => {
     if (discovering) return;
     setDiscovering(true);
     try {
@@ -172,22 +175,32 @@ export default function DiscoveryPage({
       const res = await api.startBackgroundDiscovery({
         query: discoverQuery || profile?.personal?.role || 'Full Stack Developer',
         filters: {
-          minMatchScore: Number(filters.minScore || schedule.minMatchScore || 0),
-          location: filters.location,
+          minMatchScore: Number(filters.minScore || 0),
+          location: discoverLocation || filters.location,
           workMode: filters.workMode,
           skill: filters.skill,
         },
         companyUrls,
         includeWebDiscovery: companyUrls.length === 0,
+        careerPagesOnly: Boolean(forceCareerPagesOnly),
         maxJobs: 8,
-        queueToOutreach: true,
+        queueToOutreach: !forceCareerPagesOnly,
       });
       setDiscoverJob(res.job);
-      notify('AI Job Discovery started in background.');
+      notify(
+        forceCareerPagesOnly
+          ? 'Searching official company career pages & direct apply forms for your profile and location...'
+          : 'AI Job Discovery started in background.',
+      );
     } catch (err) {
       setDiscovering(false);
       notify(err.message || 'Could not start job discovery', 'error');
     }
+  };
+
+  const handleStartDiscovery = async (e) => {
+    e.preventDefault();
+    await launchDiscovery(careerPagesOnly);
   };
 
   const handleSaveSchedule = async () => {
@@ -300,7 +313,7 @@ export default function DiscoveryPage({
               </span>
             )}
           </div>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <div className="mt-3 grid gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-[11px] font-semibold text-slate-600">Target Role / Search Query</label>
               <input
@@ -308,6 +321,16 @@ export default function DiscoveryPage({
                 value={discoverQuery}
                 onChange={(e) => setDiscoverQuery(e.target.value)}
                 placeholder="e.g. Full Stack Developer React Node.js"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-[12px] outline-none focus:border-violet-400"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-slate-600">Target Location</label>
+              <input
+                type="text"
+                value={discoverLocation}
+                onChange={(e) => setDiscoverLocation(e.target.value)}
+                placeholder="e.g. Bengaluru, Noida, Remote"
                 className="w-full rounded-xl border border-slate-200 px-3 py-2 text-[12px] outline-none focus:border-violet-400"
               />
             </div>
@@ -325,17 +348,36 @@ export default function DiscoveryPage({
             </div>
           </div>
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-            <p className="text-[11px] text-slate-500">
-              Visits public portals & company career sections without fabricating missing fields or auto-sending emails.
-            </p>
-            <button
-              type="submit"
-              disabled={discovering || backendStatus !== 'connected'}
-              className="inline-flex items-center gap-2 rounded-xl bg-[#315844] px-4 py-2 text-[12px] font-semibold text-white transition hover:bg-[#264635] disabled:opacity-60"
-            >
-              {discovering ? <Loader2 size={14} className="animate-spin" /> : <Compass size={14} />}
-              {discovering ? 'Discovering Jobs...' : 'Discover Matching Jobs'}
-            </button>
+            <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] font-semibold text-slate-700">
+              <input
+                type="checkbox"
+                checked={careerPagesOnly}
+                onChange={(e) => setCareerPagesOnly(e.target.checked)}
+                className="rounded border-slate-300 text-emerald-700"
+              />
+              Only Official Company Career Pages &amp; Direct Apply Forms (skip job portals)
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={discovering || backendStatus !== 'connected'}
+                onClick={() => {
+                  setCareerPagesOnly(true);
+                  launchDiscovery(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-[12px] font-semibold text-emerald-800 transition hover:bg-emerald-100 disabled:opacity-60"
+              >
+                <Building2 size={14} /> Find Career Page Links
+              </button>
+              <button
+                type="submit"
+                disabled={discovering || backendStatus !== 'connected'}
+                className="inline-flex items-center gap-2 rounded-xl bg-[#315844] px-4 py-2 text-[12px] font-semibold text-white transition hover:bg-[#264635] disabled:opacity-60"
+              >
+                {discovering ? <Loader2 size={14} className="animate-spin" /> : <Compass size={14} />}
+                {discovering ? 'Discovering...' : 'Discover Matching Jobs'}
+              </button>
+            </div>
           </div>
         </form>
 
@@ -575,29 +617,49 @@ export default function DiscoveryPage({
                   {/* Provenance & Contact */}
                   <div className="mt-4 rounded-xl border border-slate-100 bg-slate-50/80 p-3 text-[11px]">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-semibold text-slate-700">
-                        <Mail size={12} className="mr-1 inline text-slate-500" />
-                        {job.recipientEmail || (job.contactFormUrl ? 'Contact form available' : 'No public email listed')}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <span className="font-semibold text-slate-700">
+                          <Mail size={12} className="mr-1 inline text-slate-500" />
+                          {job.recipientEmail || (job.contactFormUrl ? 'Not Found (Contact form available)' : 'Not Found')}
+                        </span>
+                        {job.recipientPhone && (
+                          <span className="font-semibold text-slate-700">
+                            <Phone size={12} className="mr-1 inline text-slate-500" />
+                            {job.recipientPhone}
+                          </span>
+                        )}
+                        {job.recruiterName && (
+                          <span className="text-slate-600">Contact: {job.recruiterName}</span>
+                        )}
+                      </div>
                       <span className="rounded-md bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 shadow-sm">
                         {contactTypeLabel(job.contactType)}
                       </span>
                     </div>
                     <div className="mt-1.5 flex flex-wrap gap-3 text-[10px] text-violet-700">
-                      {job.companyWebsite && (
+                      {job.companyWebsite ? (
                         <a href={job.companyWebsite} target="_blank" rel="noreferrer" className="hover:underline">
-                          Company Website <ExternalLink size={10} className="inline" />
+                          Official Website <ExternalLink size={10} className="inline" />
                         </a>
+                      ) : (
+                        <span className="text-slate-400">Official Website: Not Found</span>
                       )}
                       {job.careersUrl && (
                         <a href={job.careersUrl} target="_blank" rel="noreferrer" className="hover:underline">
                           Career Page <ExternalLink size={10} className="inline" />
                         </a>
                       )}
-                      {job.contactSourceUrl && (
-                        <a href={job.contactSourceUrl} target="_blank" rel="noreferrer" className="hover:underline">
-                          Contact Source <ExternalLink size={10} className="inline" />
+                      {job.contactFormUrl && (
+                        <a href={job.contactFormUrl} target="_blank" rel="noreferrer" className="hover:underline">
+                          Contact Page <ExternalLink size={10} className="inline" />
                         </a>
+                      )}
+                      {job.contactSourceUrl ? (
+                        <a href={job.contactSourceUrl} target="_blank" rel="noreferrer" className="hover:underline">
+                          Email / Contact Source <ExternalLink size={10} className="inline" />
+                        </a>
+                      ) : (
+                        <span className="text-slate-400">Source: Not Found</span>
                       )}
                     </div>
                   </div>
@@ -633,14 +695,23 @@ export default function DiscoveryPage({
                     </a>
                   )}
                   {applyUrl && (
-                    <a
-                      href={applyUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
-                    >
-                      Apply for Job <ExternalLink size={11} />
-                    </a>
+                    <>
+                      <a
+                        href={applyUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                      >
+                        Open Apply Form <ExternalLink size={11} />
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => copyText(applyUrl, 'Apply form link')}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        <Copy size={12} /> Copy Form Link
+                      </button>
+                    </>
                   )}
                   <button
                     type="button"
@@ -726,6 +797,14 @@ export default function DiscoveryPage({
                     className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-60"
                   >
                     <CheckCircle2 size={12} /> {job.status === 'applied' ? 'Applied' : 'Mark as Applied'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => handleAction(job.id, () => api.deleteJob(job.id), 'Job removed from list')}
+                    className="ml-auto inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                  >
+                    <Trash2 size={12} /> Delete
                   </button>
                 </div>
               </article>

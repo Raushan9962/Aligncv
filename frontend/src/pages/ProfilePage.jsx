@@ -396,55 +396,63 @@ export default function ProfilePage({
               description="Manage email verification, active browser sessions, or permanently delete your account."
             />
             <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
-                <div>
-                  <p className="text-[11px] font-bold text-slate-800">
-                    Email Verification:{' '}
-                    <span className={currentUser?.emailVerified ? 'text-emerald-700' : 'text-amber-700'}>
-                      {currentUser?.emailVerified ? 'Verified ✓' : 'Pending verification'}
-                    </span>
-                  </p>
-                  <p className="mt-0.5 text-[10px] text-slate-500">{currentUser?.email}</p>
-                </div>
-                {!currentUser?.emailVerified && backendStatus === 'connected' && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      icon={KeyRound}
-                      onClick={async () => {
-                        try {
-                          const r = await api.resendVerification();
-                          setAccountMsg(r.detail || 'Verification email sent.');
-                        } catch (e) {
-                          setAccountMsg(e.message);
-                        }
-                      }}
-                    >
-                      Send Code
-                    </Button>
-                    <input
-                      className="field-control w-40 text-[11px]"
-                      value={verifyToken}
-                      onChange={(e) => setVerifyToken(e.target.value)}
-                      placeholder="Paste code"
-                    />
-                    <Button
-                      size="sm"
-                      onClick={async () => {
-                        try {
-                          const r = await api.verifyEmail(verifyToken);
-                          onUserUpdated?.(r.user);
-                          setVerifyToken('');
-                          setAccountMsg('Email verified!');
-                        } catch (e) {
-                          setAccountMsg(e.message);
-                        }
-                      }}
-                    >
-                      Verify
-                    </Button>
+              <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-[11px] font-bold text-slate-800">
+                      Email Verification:{' '}
+                      <span className={currentUser?.emailVerified ? 'text-emerald-700' : 'text-amber-700'}>
+                        {currentUser?.emailVerified ? 'Verified ✓' : 'Pending verification'}
+                      </span>
+                    </p>
+                    <p className="mt-0.5 text-[10px] text-slate-500">{currentUser?.email}</p>
                   </div>
+                  {!currentUser?.emailVerified && backendStatus === 'connected' && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        icon={KeyRound}
+                        onClick={async () => {
+                          try {
+                            const r = await api.resendVerification();
+                            setAccountMsg(r.detail || 'Verification email sent.');
+                          } catch (e) {
+                            setAccountMsg(e.message);
+                          }
+                        }}
+                      >
+                        Send Code
+                      </Button>
+                      <input
+                        className="field-control w-40 text-[11px]"
+                        value={verifyToken}
+                        onChange={(e) => setVerifyToken(e.target.value)}
+                        placeholder="Paste code"
+                      />
+                      <Button
+                        size="sm"
+                        onClick={async () => {
+                          try {
+                            const r = await api.verifyEmail(verifyToken);
+                            onUserUpdated?.(r.user);
+                            setVerifyToken('');
+                            setAccountMsg('Email verified!');
+                          } catch (e) {
+                            setAccountMsg(e.message);
+                          }
+                        }}
+                      >
+                        Verify
+                      </Button>
+                    </div>
+                  )}
+                </div>
+                {accountMsg && <p className="rounded-lg bg-violet-50 px-3 py-2 text-[10px] font-medium text-violet-800">{accountMsg}</p>}
+                {!currentUser?.emailVerified && (
+                  <p className="text-[10px] leading-4 text-slate-500">
+                    Verification &amp; per-user outreach use <strong>Nodemailer</strong> (built in) or Gmail OAuth. Save your personal Gmail + 16-char App Password under <strong>AI Agent → Auto-Pilot SMTP</strong> (or set <code>ALIGNCV_SMTP_USER</code> &amp; <code>ALIGNCV_SMTP_PASS</code> in <code>backend/.env</code> for all users).
+                  </p>
                 )}
               </div>
 

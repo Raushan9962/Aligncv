@@ -8,8 +8,11 @@ import {
   updateResumeStatusForUser,
   upsertResumeForUser,
 } from '../models/resumeModel.js';
+import { getAgentSettingsRaw } from '../models/agentModel.js';
 import { getUserSourceConfig } from '../models/sourceJobModel.js';
 import { createDocx, createPdf, MAX_TEXT_CHARS, readResumeFile } from '../services/fileService.js';
+import { extractResumeProfileWithLlm } from '../services/llmService.js';
+import { checkUserQuota, recordUserActivity } from '../services/telemetryService.js';
 import {
   analyzeJobDescription,
   detectResumeDetails,
@@ -18,6 +21,86 @@ import {
 } from '../services/tailorService.js';
 
 const ALLOWED_STATUSES = new Set(['Not applied', 'Portal opened', 'Applied']);
+
+function mergeParsedProfiles(regexDraft, llmData, sourceText = '') {
+  if (!llmData || typeof llmData !== 'object') return regexDraft;
+  const hay = String(sourceText || '').toLowerCase();
+  const str = (v) => (typeof v === 'string' ? v.trim() : '');
+  const lp = llmData.personal && typeof llmData.personal === 'object' ? llmData.personal : {};
+  const rp = regexDraft.personal || {};
+
+  const llmSkills = Array.isArray(llmData.skills)
+    ? llmData.skills.map((s) => str(s)).filter((s) => s && s.length <= 45 && hay.includes(s.toLowerCase()))
+    : [];
+  const mergedSkills = [...(regexDraft.skills || [])];
+  const seenSkills = new Set(mergedSkills.map((s) => s.toLowerCase()));
+  for (const sk of llmSkills) {
+    if (!seenSkills.has(sk.toLowerCase())) {
+      seenSkills.add(sk.toLowerCase());
+      mergedSkills.push(sk);
+    }
+  }
+
+  const cleanExp = Array.isArray(llmData.experience)
+    ? llmData.experience
+        .filter((e) => e && typeof e === 'object' && (str(e.role) || str(e.company)))
+        .map((e) => ({
+          role: str(e.role),
+          company: str(e.company),
+          dates: str(e.dates),
+          location: str(e.location),
+          bullets: Array.isArray(e.bullets) ? e.bullets.map((b) => str(b)).filter(Boolean).slice(0, 8) : [],
+        }))
+    : [];
+  const regexHasExp = (regexDraft.experience || []).some((e) => e.role || e.company || e.bullets?.length);
+
+  const cleanEdu = Array.isArray(llmData.education)
+    ? llmData.education
+        .filter((e) => e && typeof e === 'object' && (str(e.degree) || str(e.school)))
+        .map((e) => ({
+          degree: str(e.degree),
+          school: str(e.school),
+          dates: str(e.dates),
+        }))
+    : [];
+  const regexHasEdu = (regexDraft.education || []).some((e) => e.degree || e.school);
+
+  const cleanProj = Array.isArray(llmData.projects)
+    ? llmData.projects
+        .filter((p) => p && typeof p === 'object' && (str(p.name) || str(p.description)))
+        .map((p) => ({
+          name: str(p.name),
+          description: str(p.description),
+        }))
+    : [];
+  const regexHasProj = (regexDraft.projects || []).some((p) => p.name || p.description);
+
+  const cleanCerts = Array.isArray(llmData.certifications)
+    ? llmData.certifications.map((c) => str(c)).filter(Boolean).slice(0, 12)
+    : [];
+
+  return {
+    personal: {
+      name: rp.name || str(lp.name),
+      role: str(lp.role) || rp.role,
+      email: rp.email || str(lp.email),
+      phone: rp.phone || str(lp.phone),
+      location: str(lp.location) || rp.location,
+      linkedin: rp.linkedin || str(lp.linkedin),
+      github: rp.github || str(lp.github),
+      portfolio: rp.portfolio || str(lp.portfolio),
+      totalExperience: str(lp.totalExperience) || rp.totalExperience,
+      relevantExperience: str(lp.relevantExperience) || rp.relevantExperience || '',
+      currentCompany: str(lp.currentCompany) || rp.currentCompany,
+    },
+    summary: str(llmData.summary) || regexDraft.summary,
+    experience: cleanExp.length >= (regexHasExp ? regexDraft.experience.length : 1) ? cleanExp : regexDraft.experience,
+    education: cleanEdu.length >= (regexHasEdu ? regexDraft.education.length : 1) ? cleanEdu : regexDraft.education,
+    skills: mergedSkills.slice(0, 45),
+    projects: cleanProj.length >= (regexHasProj ? regexDraft.projects.length : 1) ? cleanProj : regexDraft.projects,
+    certifications: cleanCerts.length ? cleanCerts : regexDraft.certifications,
+  };
+}
 
 export async function parseResume(req, res, next) {
   try {
@@ -30,15 +113,39 @@ export async function parseResume(req, res, next) {
       return;
     }
     const text = await readResumeFile(req.file.originalname || '', req.file.buffer);
+    recordUserActivity(req.user.id, {
+      eventType: 'resume_uploaded',
+      feature: 'resume_builder',
+      meta: { fileName: req.file.originalname, chars: text.length },
+    });
     const scannedWarning =
       !text.trim() && String(req.file.originalname || '').toLowerCase().endsWith('.pdf')
         ? 'No selectable text detected in this PDF (scanned or image-only PDF). Please enter or review details manually.'
         : '';
+    const detected = detectResumeDetails(text);
+    const regexDraft = parseResumeProfile(text);
+    let profileDraft = regexDraft;
+    let parserEngine = 'local-rules';
+
+    if (text.trim().length >= 40) {
+      try {
+        const settings = getAgentSettingsRaw(req.user.id);
+        const llmRes = await extractResumeProfileWithLlm(text, { userId: req.user.id, settings });
+        if (llmRes?.data) {
+          profileDraft = mergeParsedProfiles(regexDraft, llmRes.data, text);
+          parserEngine = llmRes.providerUsed || 'llm';
+        }
+      } catch {
+        /* keep regexDraft cleanly on LLM failure */
+      }
+    }
+
     res.json({
       fileName: req.file.originalname,
       text,
-      detected: detectResumeDetails(text),
-      profileDraft: parseResumeProfile(text),
+      detected,
+      profileDraft,
+      parserEngine,
       pagesOrChars: text.length,
       scannedWarning,
       stored: false,
@@ -118,7 +225,22 @@ export function saveResume(req, res) {
     res.status(403).json({ detail: 'You do not have permission to update this resume' });
     return;
   }
-  res.json(upsertResumeForUser(req.user.id, record));
+  if (!existing) {
+    const quota = checkUserQuota(req.user.id, 'monthly_resumes');
+    if (!quota.allowed) {
+      res.status(429).json({
+        detail: `Monthly resume limit reached (${quota.used}/${quota.limit} on ${quota.planName} plan).`,
+      });
+      return;
+    }
+  }
+  const saved = upsertResumeForUser(req.user.id, record);
+  recordUserActivity(req.user.id, {
+    eventType: existing ? 'resume_updated' : 'resume_generated',
+    feature: 'resume_builder',
+    meta: { resumeId: saved.id, title: saved.title || '' },
+  });
+  res.json(saved);
 }
 
 export function getResume(req, res) {
@@ -143,6 +265,11 @@ export function updateResumeStatus(req, res) {
     res.status(404).json({ detail: 'Resume not found' });
     return;
   }
+  recordUserActivity(req.user.id, {
+    eventType: 'application_status_updated',
+    feature: 'resume_builder',
+    meta: { resumeId: req.params.id, applicationStatus: status },
+  });
   res.json(updated);
 }
 
@@ -170,6 +297,11 @@ export async function exportResumeDocx(req, res, next) {
         .replace(/[^a-z0-9]+/g, '_')
         .replace(/^_+|_+$/g, '') || 'resume';
     const filename = `${slug}.docx`;
+    recordUserActivity(req.user.id, {
+      eventType: 'resume_downloaded',
+      feature: 'resume_builder',
+      meta: { resumeId: req.params.id, format: 'docx' },
+    });
     res.setHeader(
       'Content-Type',
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -199,6 +331,11 @@ export async function exportResumePdf(req, res, next) {
         .replace(/[^a-z0-9]+/g, '_')
         .replace(/^_+|_+$/g, '') || 'resume';
     const filename = `${slug}.pdf`;
+    recordUserActivity(req.user.id, {
+      eventType: 'resume_downloaded',
+      feature: 'resume_builder',
+      meta: { resumeId: req.params.id, format: 'pdf' },
+    });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`);
     res.send(buffer);

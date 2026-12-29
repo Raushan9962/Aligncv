@@ -1,8 +1,10 @@
 import cors from 'cors';
 import express from 'express';
+import { ensureEnvSuperAdmin } from '../scripts/createAdmin.js';
 import { getDb } from './config/database.js';
 import { errorHandler, HttpError } from './middleware/errorHandler.js';
 import apiRoutes from './routes/index.js';
+import { getPlatformSettings, recordApiRequest } from './services/telemetryService.js';
 
 const allowedOrigins = (
   process.env.ALIGNCV_ALLOWED_ORIGINS ||
@@ -19,6 +21,7 @@ const originRegex = new RegExp(
 
 export function createApp() {
   getDb();
+  ensureEnvSuperAdmin();
   const app = express();
 
   app.use(
@@ -36,6 +39,36 @@ export function createApp() {
   );
 
   app.use(express.json({ limit: '5mb' }));
+
+  app.use('/api', (req, res, next) => {
+    const startMs = Date.now();
+    const p = req.path || '';
+    res.on('finish', () => {
+      if (p === '/health') return;
+      const clientType = String(req.headers['x-aligncv-client'] || (req.user ? 'web' : 'anonymous')).slice(0, 32);
+      recordApiRequest({
+        userId: req.user?.id || '',
+        method: req.method,
+        path: p,
+        statusCode: res.statusCode,
+        durationMs: Date.now() - startMs,
+        clientType,
+      });
+    });
+
+    if (p !== '/health' && !p.startsWith('/admin') && !p.startsWith('/auth')) {
+      const settings = getPlatformSettings();
+      if (settings.maintenanceMode) {
+        res.status(503).json({
+          detail: settings.maintenanceBanner || 'Platform is temporarily in maintenance mode.',
+          maintenanceMode: true,
+        });
+        return;
+      }
+    }
+    next();
+  });
+
   app.use('/api', apiRoutes);
   app.use(errorHandler);
 

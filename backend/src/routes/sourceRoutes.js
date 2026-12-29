@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import {
   createJobCoverLetter,
+  deleteJob,
   getBackgroundDiscoveryStatus,
   getDiscoverySchedule,
   getNotifications,
@@ -34,6 +35,7 @@ router.get('/jobs', requireAuth, listJobs);
 router.patch('/jobs/:id/expire', requireAuth, markJobExpired);
 router.patch('/jobs/:id/save', requireAuth, toggleSaveJob);
 router.patch('/jobs/:id/status', requireAuth, updateJobStatus);
+router.delete('/jobs/:id', requireAuth, deleteJob);
 router.post('/jobs/:id/cover-letter', requireAuth, createJobCoverLetter);
 router.post('/jobs/:id/queue', requireAuth, queueDiscoveredJob);
 router.post('/jobs/:id/tailor-resume', requireAuth, queueDiscoveredJob);

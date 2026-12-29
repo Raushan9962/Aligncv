@@ -1,8 +1,13 @@
 import { Router } from 'express';
+import { captureExtensionHeartbeat } from '../controllers/adminController.js';
+import { handleGmailCallback } from '../controllers/integrationController.js';
 import { getHealth } from '../controllers/healthController.js';
+import { requireAuth } from '../middleware/auth.js';
+import adminRoutes from './adminRoutes.js';
 import authRoutes from './authRoutes.js';
 import agentRoutes from './agentRoutes.js';
 import customResumeRoutes from './customResumeRoutes.js';
+import integrationRoutes from './integrationRoutes.js';
 import outreachRoutes from './outreachRoutes.js';
 import profileRoutes from './profileRoutes.js';
 import resumeRoutes from './resumeRoutes.js';
@@ -12,6 +17,10 @@ const router = Router();
 
 router.get('/health', getHealth);
 router.use('/auth', authRoutes);
+router.get('/auth/google/callback', handleGmailCallback);
+router.use('/integrations', integrationRoutes);
+router.use('/admin', adminRoutes);
+router.post('/extension/telemetry', requireAuth, captureExtensionHeartbeat);
 router.use('/agent', agentRoutes);
 router.use('/custom-resumes', customResumeRoutes);
 router.use('/outreach', outreachRoutes);

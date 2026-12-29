@@ -1,7 +1,7 @@
 import { getAgentSettingsRaw } from '../models/agentModel.js';
 import { findResumeByIdForUser } from '../models/resumeModel.js';
 import { getProfileByUserId } from '../models/profileModel.js';
-import { isSmtpConfigured, sendApplicationEmail } from '../services/emailService.js';
+import { isUserEmailSenderReady, sendPerUserOutreachEmail } from '../services/emailService.js';
 import { createDocx, MAX_TEXT_CHARS } from '../services/fileService.js';
 import { buildApplicationEmail } from '../services/tailorService.js';
 
@@ -22,9 +22,10 @@ export function draftApplicationEmail(req, res) {
     jobUrl: String(req.body?.jobUrl || '').slice(0, 1000),
   });
   const storedAgent = getAgentSettingsRaw(req.user.id);
+  const personalSmtp = storedAgent.smtpUser && storedAgent.smtpPass ? { user: storedAgent.smtpUser, pass: storedAgent.smtpPass } : null;
   res.json({
     emailDraft: draft,
-    smtpConfigured: isSmtpConfigured({ user: storedAgent.smtpUser, pass: storedAgent.smtpPass }),
+    smtpConfigured: isUserEmailSenderReady(req.user.id, personalSmtp),
   });
 }
 
@@ -75,7 +76,8 @@ export async function sendEmailWithResume(req, res, next) {
       if (personal.email) replyTo = personal.email;
     }
 
-    const result = await sendApplicationEmail({
+    const result = await sendPerUserOutreachEmail({
+      userId: req.user.id,
       to,
       subject,
       body,

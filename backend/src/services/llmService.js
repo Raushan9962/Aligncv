@@ -1,3 +1,6 @@
+import { getDb } from '../config/database.js';
+import { recordAiUsage } from './telemetryService.js';
+
 const GROQ_FALLBACK_MODELS = [
   'openai/gpt-oss-120b',
   'openai/gpt-oss-20b',
@@ -17,15 +20,29 @@ function stripJsonFences(raw = '') {
   return withoutThink;
 }
 
+function readProviderConfigsMap() {
+  try {
+    const rows = getDb().prepare('SELECT * FROM provider_configs ORDER BY priority ASC').all();
+    return new Map(rows.map((r) => [r.provider, r]));
+  } catch {
+    return new Map();
+  }
+}
+
 export function resolveActiveProvider(settings = {}) {
   const pref = settings.provider || 'auto';
-  const geminiKey = process.env.GEMINI_API_KEY || settings.geminiApiKey || '';
-  const groqKey = process.env.GROQ_API_KEY || settings.groqApiKey || '';
-  const openaiKey = process.env.OPENAI_API_KEY || settings.openaiApiKey || '';
+  const cfgMap = readProviderConfigsMap();
+  const geminiCfg = cfgMap.get('gemini');
+  const groqCfg = cfgMap.get('groq');
+  const openaiCfg = cfgMap.get('openai');
 
-  const geminiModel = process.env.GEMINI_MODEL || settings.model || 'gemini-2.5-flash';
-  const groqModel = process.env.GROQ_MODEL || settings.model || 'openai/gpt-oss-120b';
-  const openaiModel = process.env.OPENAI_MODEL || settings.model || 'gpt-4o-mini';
+  const geminiKey = (!geminiCfg || geminiCfg.enabled) ? (process.env.GEMINI_API_KEY || settings.geminiApiKey || '') : '';
+  const groqKey = (!groqCfg || groqCfg.enabled) ? (process.env.GROQ_API_KEY || settings.groqApiKey || '') : '';
+  const openaiKey = (!openaiCfg || openaiCfg.enabled) ? (process.env.OPENAI_API_KEY || settings.openaiApiKey || '') : '';
+
+  const geminiModel = process.env.GEMINI_MODEL || geminiCfg?.model_name || settings.model || 'gemini-2.5-flash';
+  const groqModel = process.env.GROQ_MODEL || groqCfg?.model_name || settings.model || 'openai/gpt-oss-120b';
+  const openaiModel = process.env.OPENAI_MODEL || openaiCfg?.model_name || settings.model || 'gpt-4o-mini';
 
   if (pref === 'local') return { provider: 'local', apiKey: '', model: '' };
   if (pref === 'gemini') {
@@ -38,9 +55,17 @@ export function resolveActiveProvider(settings = {}) {
     return openaiKey ? { provider: 'openai', apiKey: openaiKey, model: openaiModel } : { provider: 'local', apiKey: '', model: '' };
   }
 
-  if (geminiKey) return { provider: 'gemini', apiKey: geminiKey, model: geminiModel };
-  if (groqKey) return { provider: 'groq', apiKey: groqKey, model: groqModel };
-  if (openaiKey) return { provider: 'openai', apiKey: openaiKey, model: openaiModel };
+  const ordered = [
+    { name: 'gemini', key: geminiKey, model: geminiModel, prio: geminiCfg?.priority ?? 2 },
+    { name: 'groq', key: groqKey, model: groqModel, prio: groqCfg?.priority ?? 1 },
+    { name: 'openai', key: openaiKey, model: openaiModel, prio: openaiCfg?.priority ?? 3 },
+  ]
+    .filter((item) => Boolean(item.key))
+    .sort((a, b) => a.prio - b.prio);
+
+  if (ordered.length) {
+    return { provider: ordered[0].name, apiKey: ordered[0].key, model: ordered[0].model };
+  }
   return { provider: 'local', apiKey: '', model: '' };
 }
 
@@ -64,7 +89,15 @@ async function callGeminiJson({ apiKey, model, systemPrompt, userPrompt }) {
     throw new Error(body?.error?.message || `Gemini API failed (${response.status})`);
   }
   const text = body?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-  return JSON.parse(stripJsonFences(text));
+  const usage = body?.usageMetadata || {};
+  return {
+    data: JSON.parse(stripJsonFences(text)),
+    usage: {
+      promptTokens: Number(usage.promptTokenCount || Math.ceil((systemPrompt.length + userPrompt.length) / 4)),
+      completionTokens: Number(usage.candidatesTokenCount || Math.ceil(text.length / 4)),
+      totalTokens: Number(usage.totalTokenCount || 0),
+    },
+  };
 }
 
 async function callOpenAiCompatibleJson({ endpoint, providerLabel, apiKey, model, systemPrompt, userPrompt }) {
@@ -90,7 +123,15 @@ async function callOpenAiCompatibleJson({ endpoint, providerLabel, apiKey, model
     throw new Error(body?.error?.message || `${providerLabel} API failed (${response.status})`);
   }
   const text = body?.choices?.[0]?.message?.content || '';
-  return JSON.parse(stripJsonFences(text));
+  const usage = body?.usage || {};
+  return {
+    data: JSON.parse(stripJsonFences(text)),
+    usage: {
+      promptTokens: Number(usage.prompt_tokens || Math.ceil((systemPrompt.length + userPrompt.length) / 4)),
+      completionTokens: Number(usage.completion_tokens || Math.ceil(text.length / 4)),
+      totalTokens: Number(usage.total_tokens || 0),
+    },
+  };
 }
 
 const groqModelCache = new Map();
@@ -125,16 +166,42 @@ export async function resolveActiveProviderVerified(settings = {}) {
   return resolved;
 }
 
-export async function generateStructuredJson({ settings, systemPrompt, userPrompt }) {
+export async function generateStructuredJson({ settings, systemPrompt, userPrompt, userId = '', operation = 'agent_tailoring' }) {
   const resolved = resolveActiveProvider(settings);
+  const startMs = Date.now();
+
   if (resolved.provider === 'gemini') {
-    const data = await callGeminiJson({
-      apiKey: resolved.apiKey,
-      model: resolved.model,
-      systemPrompt,
-      userPrompt,
-    });
-    return { providerUsed: `gemini:${resolved.model}`, data };
+    try {
+      const out = await callGeminiJson({
+        apiKey: resolved.apiKey,
+        model: resolved.model,
+        systemPrompt,
+        userPrompt,
+      });
+      recordAiUsage({
+        userId,
+        provider: 'gemini',
+        model: resolved.model,
+        operation,
+        status: 'success',
+        promptTokens: out.usage.promptTokens,
+        completionTokens: out.usage.completionTokens,
+        totalTokens: out.usage.totalTokens,
+        latencyMs: Date.now() - startMs,
+      });
+      return { providerUsed: `gemini:${resolved.model}`, data: out.data };
+    } catch (err) {
+      recordAiUsage({
+        userId,
+        provider: 'gemini',
+        model: resolved.model,
+        operation,
+        status: 'failed',
+        latencyMs: Date.now() - startMs,
+        errorMessage: err?.message || 'Gemini failed',
+      });
+      throw err;
+    }
   }
   if (resolved.provider === 'groq') {
     const candidates = [
@@ -143,8 +210,9 @@ export async function generateStructuredJson({ settings, systemPrompt, userPromp
     ];
     let lastError = null;
     for (const candidateModel of candidates) {
+      const t0 = Date.now();
       try {
-        const data = await callOpenAiCompatibleJson({
+        const out = await callOpenAiCompatibleJson({
           endpoint: 'https://api.groq.com/openai/v1/chat/completions',
           providerLabel: 'Groq',
           apiKey: resolved.apiKey,
@@ -152,9 +220,29 @@ export async function generateStructuredJson({ settings, systemPrompt, userPromp
           systemPrompt,
           userPrompt,
         });
-        return { providerUsed: `groq:${candidateModel}`, data };
+        recordAiUsage({
+          userId,
+          provider: 'groq',
+          model: candidateModel,
+          operation,
+          status: 'success',
+          promptTokens: out.usage.promptTokens,
+          completionTokens: out.usage.completionTokens,
+          totalTokens: out.usage.totalTokens,
+          latencyMs: Date.now() - t0,
+        });
+        return { providerUsed: `groq:${candidateModel}`, data: out.data };
       } catch (error) {
         lastError = error;
+        recordAiUsage({
+          userId,
+          provider: 'groq',
+          model: candidateModel,
+          operation,
+          status: 'failed',
+          latencyMs: Date.now() - t0,
+          errorMessage: error?.message || 'Groq failed',
+        });
         if (!/does not exist|do not have access|model.*not found/i.test(error?.message || '')) {
           throw error;
         }
@@ -163,15 +251,68 @@ export async function generateStructuredJson({ settings, systemPrompt, userPromp
     throw lastError || new Error('No accessible Groq chat model found for this API key.');
   }
   if (resolved.provider === 'openai') {
-    const data = await callOpenAiCompatibleJson({
-      endpoint: 'https://api.openai.com/v1/chat/completions',
-      providerLabel: 'OpenAI',
-      apiKey: resolved.apiKey,
-      model: resolved.model,
-      systemPrompt,
-      userPrompt,
-    });
-    return { providerUsed: `openai:${resolved.model}`, data };
+    try {
+      const out = await callOpenAiCompatibleJson({
+        endpoint: 'https://api.openai.com/v1/chat/completions',
+        providerLabel: 'OpenAI',
+        apiKey: resolved.apiKey,
+        model: resolved.model,
+        systemPrompt,
+        userPrompt,
+      });
+      recordAiUsage({
+        userId,
+        provider: 'openai',
+        model: resolved.model,
+        operation,
+        status: 'success',
+        promptTokens: out.usage.promptTokens,
+        completionTokens: out.usage.completionTokens,
+        totalTokens: out.usage.totalTokens,
+        latencyMs: Date.now() - startMs,
+      });
+      return { providerUsed: `openai:${resolved.model}`, data: out.data };
+    } catch (err) {
+      recordAiUsage({
+        userId,
+        provider: 'openai',
+        model: resolved.model,
+        operation,
+        status: 'failed',
+        latencyMs: Date.now() - startMs,
+        errorMessage: err?.message || 'OpenAI failed',
+      });
+      throw err;
+    }
   }
+  recordAiUsage({
+    userId,
+    provider: 'local',
+    model: 'local-rules',
+    operation,
+    status: 'success',
+    latencyMs: Date.now() - startMs,
+  });
   return { providerUsed: 'local-rules', data: null };
+}
+
+export async function extractResumeProfileWithLlm(rawText = '', { userId = '', settings = {} } = {}) {
+  const text = String(rawText || '').trim().slice(0, 14000);
+  if (text.length < 40) return { providerUsed: 'local-rules', data: null };
+  const resolved = resolveActiveProvider(settings);
+  if (resolved.provider === 'local') return { providerUsed: 'local-rules', data: null };
+
+  const systemPrompt =
+    'You are an exact resume parser. Extract ONLY factual information explicitly written in the resume text. Return strict JSON with keys: ' +
+    '{"personal":{"name":"","role":"","email":"","phone":"","location":"","linkedin":"","github":"","portfolio":"","totalExperience":"","relevantExperience":"","currentCompany":""},' +
+    '"summary":"","skills":[],"experience":[{"role":"","company":"","dates":"","location":"","bullets":[]}],"education":[{"degree":"","school":"","dates":""}],"projects":[{"name":"","description":""}],"certifications":[]}. ' +
+    'If a field is missing from the resume, keep it as "" or []. NEVER invent companies, dates, degrees, URLs, or skills.';
+
+  return generateStructuredJson({
+    settings,
+    systemPrompt,
+    userPrompt: `Extract the candidate profile JSON from this resume text:\n\n${text}`,
+    userId,
+    operation: 'resume_parse',
+  });
 }

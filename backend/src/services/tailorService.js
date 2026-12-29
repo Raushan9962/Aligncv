@@ -343,12 +343,12 @@ export function tailorProfile(profile = {}, jobTitle = '', jdText = '', options 
 }
 
 const SECTION_ALIASES = {
-  summary: ['summary', 'professional summary', 'profile', 'about me', 'about', 'career objective', 'objective'],
-  experience: ['experience', 'work experience', 'professional experience', 'employment', 'employment history', 'work history', 'internships', 'internship'],
-  education: ['education', 'academic background', 'academics', 'qualifications', 'educational qualifications'],
-  skills: ['skills', 'technical skills', 'core competencies', 'key skills', 'technologies', 'tech stack', 'tools and technologies', 'tools & technologies'],
-  projects: ['projects', 'selected projects', 'personal projects', 'key projects', 'academic projects'],
-  certifications: ['certifications', 'certificates', 'licenses', 'licenses & certifications', 'awards & certifications', 'achievements'],
+  summary: ['summary', 'professional summary', 'profile', 'profile summary', 'executive summary', 'about me', 'about', 'career objective', 'objective', 'overview'],
+  experience: ['experience', 'work experience', 'professional experience', 'employment', 'employment history', 'work history', 'career history', 'internships', 'internship', 'experience summary'],
+  education: ['education', 'academic background', 'academics', 'qualifications', 'educational qualifications', 'academic credentials', 'scholastics'],
+  skills: ['skills', 'technical skills', 'core competencies', 'key skills', 'technologies', 'tech stack', 'tools and technologies', 'tools & technologies', 'technical expertise', 'skills & tools'],
+  projects: ['projects', 'selected projects', 'personal projects', 'key projects', 'academic projects', 'featured projects'],
+  certifications: ['certifications', 'certificates', 'licenses', 'licenses & certifications', 'awards & certifications', 'achievements', 'courses & certifications'],
 };
 
 const DATE_RANGE_RE = /((?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{4}|\d{1,2}\/\d{4}|(?:19|20)\d{2})\s*(?:[-–—]|to)\s*((?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{4}|\d{1,2}\/\d{4}|(?:19|20)\d{2}|present|current|now|till date)/i;
@@ -379,7 +379,16 @@ export function detectResumeDetails(text = '') {
   const email = text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i)?.[0] || '';
   const phoneMatch = text.match(/(?:\+?\d[\d\s().-]{7,}\d)/)?.[0] || '';
   const phone = phoneMatch.replace(/\s+/g, ' ').trim();
-  const linkedin = text.match(/(?:https?:\/\/)?(?:www\.)?linkedin\.com\/[\w\-/.]+/i)?.[0] || '';
+  const linkedin = text.match(/(?:https?:\/\/)?(?:www\.)?linkedin\.com\/(?:in|pub)\/[\w\-/.]+/i)?.[0] || '';
+  const github = text.match(/(?:https?:\/\/)?(?:www\.)?github\.com\/[\w\-]+/i)?.[0] || '';
+  const urlMatches = text.match(/https?:\/\/[^\s|,;)>]+/gi) || [];
+  const portfolio =
+    urlMatches.find(
+      (u) => !/linkedin\.com|github\.com|mailto:|schemas\.|w3\.org|example\.com/i.test(u),
+    ) || '';
+  const expYearMatch = text.match(/\b(\d+(?:\.\d+)?\+?\s*(?:years?|yrs?))\s+(?:of\s+)?(?:experience|exp\b)/i);
+  const totalExperience = expYearMatch ? expYearMatch[1].replace(/\s+/g, ' ').trim() : '';
+
   const excluded = /^(resume|curriculum vitae|cv|profile|contact|professional summary)$/i;
   const name = lines.find((line) =>
     !line.includes('@') &&
@@ -392,22 +401,23 @@ export function detectResumeDetails(text = '') {
 
   let role = '';
   let location = '';
-  for (const line of lines.slice(0, 8)) {
-    if (line === name || line.includes('@') || line.toLowerCase().includes('linkedin.com') || line.toLowerCase().includes('github.com')) {
-      continue;
-    }
+  const locLabelMatch = text.match(/(?:^|\n)\s*(?:location|address|city|based in)\s*[:\-]\s*([^\n|,;]{2,45})/i);
+  if (locLabelMatch) location = locLabelMatch[1].trim();
+
+  for (const line of lines.slice(0, 10)) {
+    if (line === name) continue;
     if (matchSectionHeading(line)[0]) break;
     const parts = line.split(/[|•·]/).map((p) => p.trim()).filter(Boolean);
     for (const part of parts) {
-      if (part.includes('@') || /\d{6,}/.test(part) || part.toLowerCase().includes('http')) continue;
-      if (!location && (part.includes(',') || /\b(india|usa|uk|delhi|mumbai|bangalore|bengaluru|hyderabad|pune|chennai|noida|gurugram|gurgaon|kolkata|remote)\b/i.test(part)) && part.length <= 45) {
+      if (part.includes('@') || /\d{6,}/.test(part) || part.toLowerCase().includes('http') || /linkedin\.com|github\.com/i.test(part)) continue;
+      if (!location && (part.includes(',') || /\b(india|usa|uk|delhi|new delhi|mumbai|bangalore|bengaluru|hyderabad|pune|chennai|noida|greater noida|gurugram|gurgaon|kolkata|remote)\b/i.test(part)) && part.length <= 45) {
         location = part;
       } else if (!role && part.split(/\s+/).length >= 2 && part.split(/\s+/).length <= 7 && part.length <= 60 && !/\d/.test(part)) {
         role = part;
       }
     }
   }
-  return { name, role, email, phone, location, linkedin };
+  return { name, role, email, phone, location, linkedin, github, portfolio, totalExperience };
 }
 
 function parseSkillsSection(lines, fullText) {
@@ -604,14 +614,20 @@ export function parseResumeProfile(text = '') {
     .filter(Boolean)
     .slice(0, 12);
 
+  const currentCompany = experience[0]?.company || '';
+
   return {
     personal: {
       name: detected.name || '',
-      role: detected.role || '',
+      role: detected.role || experience[0]?.role || '',
       email: detected.email || '',
       phone: detected.phone || '',
       location: detected.location || '',
       linkedin: detected.linkedin || '',
+      github: detected.github || '',
+      portfolio: detected.portfolio || '',
+      totalExperience: detected.totalExperience || '',
+      currentCompany,
     },
     summary,
     experience: experience.length ? experience : [{ role: '', company: '', dates: '', location: '', bullets: [] }],
@@ -625,15 +641,59 @@ export function parseResumeProfile(text = '') {
 const IGNORED_EMAIL_DOMAINS = new Set([
   'linkedin.com',
   'naukri.com',
+  'naukriengineering.com',
   'indeed.com',
+  'indeed.co.in',
   'indeedemail.com',
   'foundit.in',
   'monster.com',
+  'monsterindia.com',
   'glassdoor.com',
+  'glassdoor.co.in',
+  'wellfound.com',
+  'angel.co',
+  'instahyre.com',
+  'hirist.tech',
+  'hirist.com',
+  'cutshort.io',
+  'internshala.com',
+  'remotive.com',
+  'arbeitnow.com',
+  'shine.com',
+  'timesjobs.com',
+  'apna.co',
+  'workindia.in',
+  'snaphunt.com',
+  'hirect.in',
+  'ziprecruiter.com',
+  'simplyhired.com',
+  'dice.com',
+  'careerbuilder.com',
+  'greenhouse.io',
+  'lever.co',
+  'ashbyhq.com',
+  'workday.com',
+  'myworkdayjobs.com',
+  'smartrecruiters.com',
+  'icims.com',
+  'taleo.net',
+  'bamboohr.com',
+  'jobvite.com',
+  'zohorecruit.in',
+  'zohorecruit.com',
+  'keka.com',
+  'freshteam.com',
+  'darwinbox.in',
   'sentry.io',
   'example.com',
   'domain.com',
+  'w3.org',
+  'schema.org',
+  'cloudflare.com',
 ]);
+
+const NON_COMPANY_WEBSITE_RE =
+  /(linkedin\.com|naukri\.com|indeed\.|glassdoor\.|foundit\.|monster\.com|monsterindia\.|wellfound\.com|angel\.co|instahyre\.com|hirist\.|cutshort\.io|internshala\.com|remotive\.com|arbeitnow\.com|shine\.com|timesjobs\.com|apna\.co|workindia\.in|snaphunt\.com|hirect\.|ziprecruiter\.com|simplyhired\.com|dice\.com|careerbuilder\.com|greenhouse\.io|lever\.co|ashbyhq\.com|workday\.com|myworkdayjobs\.com|smartrecruiters\.com|icims\.com|taleo\.net|bamboohr\.com|jobvite\.com|zohorecruit\.|keka\.com|freshteam\.com|darwinbox\.|facebook\.com|instagram\.com|twitter\.com|x\.com|youtube\.com|wikipedia\.org|fonts\.googleapis\.com)/i;
 
 export function extractPhonesFromText(raw = '') {
   const source = String(raw || '');
@@ -687,7 +747,7 @@ export function extractCompanyInfoFromJd(jdText = '', company = '', jobUrl = '')
     const isIgnored =
       IGNORED_EMAIL_DOMAINS.has(domain) ||
       Array.from(IGNORED_EMAIL_DOMAINS).some((d) => domain.endsWith(`.${d}`)) ||
-      /^(no-?reply|donotreply|support|help|abuse|privacy)@/i.test(email);
+      /^(no-?reply|donotreply|do-not-reply|mailer-daemon|postmaster|abuse|privacy|dmca|security|unsubscribe)@/i.test(email);
     if (!isIgnored && !seen.has(email)) {
       seen.add(email);
       emails.push(email);
@@ -697,8 +757,8 @@ export function extractCompanyInfoFromJd(jdText = '', company = '', jobUrl = '')
   const phones = extractPhonesFromText(raw);
   const websiteMatches = raw.match(/https?:\/\/[^\s)>"']+/gi) || [];
   const website =
-    websiteMatches.find((u) => !/(linkedin\.com|naukri\.com|indeed\.|glassdoor\.|foundit\.)/i.test(u)) ||
-    (jobUrl && !/(linkedin\.com|naukri\.com|indeed\.)/i.test(jobUrl) ? jobUrl : '');
+    websiteMatches.find((u) => !NON_COMPANY_WEBSITE_RE.test(u)) ||
+    (jobUrl && !NON_COMPANY_WEBSITE_RE.test(jobUrl) ? jobUrl : '');
 
   const recruiterMatch = raw.match(/(?:[Rr]ecruiter|[Hh]iring\s+[Mm]anager|[Cc]ontact\s+[Pp]erson|[Rr]each\s+[Oo]ut\s+[Tt]o|[Pp]osted\s+[Bb]y)[ \t]*[:\-][ \t]*([A-Z][a-z]+(?:[ \t]+[A-Z][a-z]+){0,2})/);
   const aboutMatch = raw.match(/(?:about\s+(?:us|the company|company)|company\s+overview)\s*[:\n]+([^\n]{30,280})/i);

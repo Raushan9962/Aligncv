@@ -10,7 +10,9 @@ import { recordAuditEvent } from '../models/sourceJobModel.js';
 import { executeCareerAgent } from '../services/agentService.js';
 import { discoverAndQueueJobs } from '../services/discoveryService.js';
 import { MAX_TEXT_CHARS } from '../services/fileService.js';
+import { getGmailIntegrationStatus } from '../services/gmailOAuthService.js';
 import { resolveActiveProviderVerified } from '../services/llmService.js';
+import { checkUserQuota, recordExtensionTelemetry } from '../services/telemetryService.js';
 
 export async function getAgentSettings(req, res, next) {
   try {
@@ -20,6 +22,7 @@ export async function getAgentSettings(req, res, next) {
       settings: sanitizeAgentSettings(raw),
       activeProvider: resolved.provider,
       activeModel: resolved.model || null,
+      gmailIntegration: getGmailIntegrationStatus(req.user.id),
     });
   } catch (error) {
     next(error);
@@ -87,6 +90,16 @@ export async function discoverJobsForAgent(req, res, next) {
       companyUrls: Array.isArray(req.body?.companyUrls) ? req.body.companyUrls.slice(0, 6) : [],
       includeWebDiscovery: req.body?.includeWebDiscovery !== undefined ? Boolean(req.body.includeWebDiscovery) : true,
     });
+    if (String(req.headers['x-aligncv-client'] || '').toLowerCase() === 'extension') {
+      recordExtensionTelemetry(req.user.id, {
+        extensionVersion: String(req.headers['x-aligncv-ext-version'] || '0.2.1'),
+        connected: true,
+        captureInc: 1,
+        matchInc: 1,
+        resumeInc: result.record ? 1 : 0,
+      });
+    }
+
     res.json(result);
   } catch (error) {
     next(error);
@@ -108,6 +121,14 @@ export async function runAgent(req, res, next) {
 
     if (!profile || typeof profile !== 'object') {
       res.status(422).json({ detail: 'Save your Master Profile first before running the AI Agent.' });
+      return;
+    }
+
+    const quota = checkUserQuota(req.user.id, 'monthly_ai');
+    if (!quota.allowed) {
+      res.status(429).json({
+        detail: `Monthly AI limit reached (${quota.used}/${quota.limit} requests on ${quota.planName} plan).`,
+      });
       return;
     }
 
@@ -133,6 +154,16 @@ export async function runAgent(req, res, next) {
       skipEnrichment: Boolean(req.body?.skipEnrichment),
       runId: String(req.body?.runId || '').slice(0, 100),
     });
+
+    if (String(req.headers['x-aligncv-client'] || '').toLowerCase() === 'extension') {
+      recordExtensionTelemetry(req.user.id, {
+        extensionVersion: String(req.headers['x-aligncv-ext-version'] || '0.2.1'),
+        connected: true,
+        captureInc: 1,
+        matchInc: 1,
+        resumeInc: result.record ? 1 : 0,
+      });
+    }
 
     res.json(result);
   } catch (error) {

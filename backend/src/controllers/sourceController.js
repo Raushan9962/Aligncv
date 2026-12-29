@@ -9,6 +9,7 @@ import {
 } from '../models/discoveryModel.js';
 import { getProfileByUserId } from '../models/profileModel.js';
 import {
+  deleteJobForUser,
   getJobByIdForUser,
   getUserSourceConfig,
   listAuditEventsByUserId,
@@ -23,6 +24,7 @@ import {
 } from '../models/sourceJobModel.js';
 import { executeCareerAgent } from '../services/agentService.js';
 import { generateJobCoverLetter, startDiscoveryBackgroundJob } from '../services/discoveryService.js';
+import { checkUserQuota, recordUserActivity } from '../services/telemetryService.js';
 
 export function getSources(req, res) {
   const config = getUserSourceConfig(req.user.id);
@@ -67,12 +69,32 @@ export function markJobExpired(req, res) {
   res.json({ job });
 }
 
+export function deleteJob(req, res) {
+  const deleted = deleteJobForUser(req.params.id, req.user.id);
+  if (!deleted) {
+    res.status(404).json({ detail: 'Job not found' });
+    return;
+  }
+  recordAuditEvent(req.user.id, {
+    eventType: 'job_deleted',
+    entityType: 'job',
+    entityId: deleted.id,
+    summary: `Deleted ${deleted.title}${deleted.company ? ` at ${deleted.company}` : ''}`,
+  });
+  res.json({ deleted: true, id: deleted.id });
+}
+
 export function toggleSaveJob(req, res) {
   const job = toggleSaveJobForUser(req.params.id, req.user.id, req.body?.saved);
   if (!job) {
     res.status(404).json({ detail: 'Job not found' });
     return;
   }
+  recordUserActivity(req.user.id, {
+    eventType: 'job_saved',
+    feature: 'job_discovery',
+    meta: { jobId: job.id, saved: job.saved },
+  });
   res.json({ job });
 }
 
@@ -94,6 +116,11 @@ export function updateJobStatus(req, res) {
     entityType: 'job',
     entityId: job.id,
     summary: `Marked ${job.title}${job.company ? ` at ${job.company}` : ''} as ${status}`,
+  });
+  recordUserActivity(req.user.id, {
+    eventType: status === 'applied' ? 'application_submitted' : 'application_status_updated',
+    feature: 'job_discovery',
+    meta: { jobId: job.id, status },
   });
   res.json({ job });
 }
@@ -180,6 +207,13 @@ export function startBackgroundDiscovery(req, res, next) {
       res.status(422).json({ detail: 'Save your Master Profile first before discovering matching jobs.' });
       return;
     }
+    const quota = checkUserQuota(req.user.id, 'daily_jobs');
+    if (!quota.allowed) {
+      res.status(429).json({
+        detail: `Daily job discovery limit reached (${quota.used}/${quota.limit} on ${quota.planName} plan).`,
+      });
+      return;
+    }
     const job = startDiscoveryBackgroundJob({
       userId: req.user.id,
       profile,
@@ -189,6 +223,7 @@ export function startBackgroundDiscovery(req, res, next) {
       queueToOutreach: req.body?.queueToOutreach !== undefined ? Boolean(req.body.queueToOutreach) : true,
       companyUrls: Array.isArray(req.body?.companyUrls) ? req.body.companyUrls.slice(0, 6) : [],
       includeWebDiscovery: req.body?.includeWebDiscovery !== undefined ? Boolean(req.body.includeWebDiscovery) : true,
+      careerPagesOnly: Boolean(req.body?.careerPagesOnly),
     });
     res.status(202).json({ job });
   } catch (err) {

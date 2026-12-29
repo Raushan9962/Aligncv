@@ -33,6 +33,12 @@ async function apiFetch(path, options = {}, requiresAuth = true) {
   const { apiBase } = await getSettings();
   const { token } = await getAuthState();
   const headers = new Headers(options.headers || {});
+  headers.set('X-AlignCV-Client', 'extension');
+  try {
+    headers.set('X-AlignCV-Ext-Version', chrome.runtime.getManifest()?.version || '0.2.1');
+  } catch {
+    headers.set('X-AlignCV-Ext-Version', '0.2.1');
+  }
   if (requiresAuth && token && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${token}`);
   }

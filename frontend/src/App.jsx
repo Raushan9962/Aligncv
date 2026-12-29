@@ -7,11 +7,14 @@ import WizardStepper from './components/resume/WizardStepper.jsx';
 import { DEMO_PROFILE, SAMPLE_JD, STORAGE_KEY } from './constants/demoProfile.js';
 import AuthPage from './pages/AuthPage.jsx';
 import AgentPage from './pages/AgentPage.jsx';
+import CareerLinksPage from './pages/CareerLinksPage.jsx';
 import DiscoveryPage from './pages/DiscoveryPage.jsx';
 import HistoryPage from './pages/HistoryPage.jsx';
 import OutreachPage from './pages/OutreachPage.jsx';
 import OverviewPage from './pages/OverviewPage.jsx';
 import ProfilePage from './pages/ProfilePage.jsx';
+import AdminPortal from './pages/admin/AdminPortal.jsx';
+import { isAdminRole } from './pages/admin/adminConstants.jsx';
 import AnalysisStep from './pages/builder/AnalysisStep.jsx';
 import JobStep from './pages/builder/JobStep.jsx';
 import ResumeStep from './pages/builder/ResumeStep.jsx';
@@ -39,6 +42,13 @@ export default function App() {
   const [history, setHistory] = useState(saved.history);
   const [profileIsDemo, setProfileIsDemo] = useState(saved.profileIsDemo);
   const [page, setPage] = useState('overview');
+  const [portalMode, setPortalMode] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('portal') === 'admin' ? 'admin' : 'workspace';
+    } catch {
+      return 'workspace';
+    }
+  });
   const [profileReturn, setProfileReturn] = useState(false);
   const [step, setStep] = useState(1);
   const [draft, setDraft] = useState(newDraft);
@@ -180,7 +190,34 @@ export default function App() {
   useEffect(() => {
     let active = true;
     const bootstrapAuth = async () => {
-      const token = getAuthToken();
+      const params = new URLSearchParams(window.location.search);
+      const googleToken = params.get('googleToken');
+      const gmailConnected = params.get('gmailConnected');
+      const gmailEmail = params.get('gmailEmail');
+      const gmailError = params.get('gmailError');
+      const targetPage = params.get('page');
+
+      if (googleToken) {
+        setAuthToken(googleToken);
+      }
+      if (googleToken || gmailConnected || gmailError) {
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete('googleToken');
+        cleanUrl.searchParams.delete('gmailConnected');
+        cleanUrl.searchParams.delete('gmailEmail');
+        cleanUrl.searchParams.delete('gmailError');
+        window.history.replaceState({}, '', `${cleanUrl.pathname}${cleanUrl.search}`);
+      }
+      if (targetPage && ['overview', 'discovery', 'career-links', 'agent', 'outreach', 'resumes', 'profile', 'create'].includes(targetPage)) {
+        setPage(targetPage);
+      }
+      if (gmailError) {
+        notify(`Gmail connection error: ${gmailError}`, 'error');
+      } else if (gmailConnected === '1') {
+        notify(`Gmail connected & verified${gmailEmail ? `: ${gmailEmail}` : ''}! Outreach emails will send from your Gmail.`);
+      }
+
+      const token = googleToken || getAuthToken();
       if (!token) {
         if (active) setAuthChecked(true);
         return;
@@ -219,9 +256,14 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [currentUser, profile, profileIsDemo, backendReady, backendStatus]);
 
-  const handleAuthSuccess = async (user, isNewAccount) => {
+  const handleAuthSuccess = async (user, isNewAccount, preferAdmin = false) => {
     setCurrentUser(user);
     setAuthChecked(true);
+    if (preferAdmin && isAdminRole(user?.role)) {
+      setPortalMode('admin');
+    } else if (!isAdminRole(user?.role)) {
+      setPortalMode('workspace');
+    }
     await loadWorkspaceForUser(user, isNewAccount);
   };
 
@@ -233,6 +275,7 @@ export default function App() {
     }
     setAuthToken('');
     setCurrentUser(null);
+    setPortalMode('workspace');
     setBackendReady(false);
     setHistory([]);
     setDraft(newDraft());
@@ -257,7 +300,7 @@ export default function App() {
     const onPopState = (event) => {
       const params = new URLSearchParams(window.location.search);
       const fromUrl = params.get('page');
-      const allowed = new Set(['overview', 'agent', 'outreach', 'resumes', 'profile', 'create']);
+      const allowed = new Set(['overview', 'discovery', 'career-links', 'agent', 'outreach', 'resumes', 'profile', 'create']);
       const target = allowed.has(event.state?.page) ? event.state.page : allowed.has(fromUrl) ? fromUrl : 'overview';
       setPage(target);
       setMobileOpen(false);
@@ -593,6 +636,10 @@ export default function App() {
             ...(parsedOrDetected?.phone ? { phone: parsedOrDetected.phone } : {}),
             ...(parsedOrDetected?.location ? { location: parsedOrDetected.location } : {}),
             ...(parsedOrDetected?.linkedin ? { linkedin: parsedOrDetected.linkedin } : {}),
+            ...(parsedOrDetected?.github ? { github: parsedOrDetected.github } : {}),
+            ...(parsedOrDetected?.portfolio ? { portfolio: parsedOrDetected.portfolio } : {}),
+            ...(parsedOrDetected?.totalExperience ? { totalExperience: parsedOrDetected.totalExperience } : {}),
+            ...(parsedOrDetected?.currentCompany ? { currentCompany: parsedOrDetected.currentCompany } : {}),
           },
         };
       }
@@ -602,12 +649,20 @@ export default function App() {
       return {
         ...current,
         personal: {
+          ...current.personal,
           name: draftProfile.personal?.name || current.personal?.name || currentUser?.name || '',
           role: draftProfile.personal?.role || current.personal?.role || '',
           email: draftProfile.personal?.email || current.personal?.email || currentUser?.email || '',
           phone: draftProfile.personal?.phone || current.personal?.phone || '',
           location: draftProfile.personal?.location || current.personal?.location || '',
           linkedin: draftProfile.personal?.linkedin || current.personal?.linkedin || '',
+          github: draftProfile.personal?.github || current.personal?.github || '',
+          portfolio: draftProfile.personal?.portfolio || current.personal?.portfolio || '',
+          totalExperience: draftProfile.personal?.totalExperience || current.personal?.totalExperience || '',
+          relevantExperience: draftProfile.personal?.relevantExperience || current.personal?.relevantExperience || '',
+          currentCompany: draftProfile.personal?.currentCompany || current.personal?.currentCompany || '',
+          preferredLocations: draftProfile.personal?.preferredLocations || current.personal?.preferredLocations || draftProfile.personal?.location || '',
+          preferredRoles: draftProfile.personal?.preferredRoles || current.personal?.preferredRoles || draftProfile.personal?.role || '',
         },
         summary: draftProfile.summary || current.summary || '',
         experience: nextExp.length ? nextExp : current.experience,
@@ -633,20 +688,31 @@ export default function App() {
         try {
           parsed = await api.parseFile(file);
         } catch (error) {
+          if (error?.status) {
+            notify(error.message || 'Could not parse resume file.', 'error');
+            return;
+          }
           console.warn('Backend parser unavailable; using browser parser.', error);
           setBackendStatus('offline');
         }
       }
       const text = parsed ? parsed.text : await extractFileText(file);
-      if (!text) {
-        notify('No selectable text found in that file. Try DOCX or a text-based PDF.', 'error');
+      if (!text || !text.trim()) {
+        notify(
+          parsed?.scannedWarning || 'No selectable text found in that file. Try DOCX or a text-based PDF.',
+          'error',
+        );
         return;
       }
-      applyExtractedProfile(parsed?.profileDraft || detectResumeDetails(text));
-      notify('Profile form auto-filled from your resume! Review any field below.');
+      const extracted = parsed?.profileDraft || detectResumeDetails(text);
+      applyExtractedProfile(extracted);
+      const expCount = (extracted?.experience || []).filter((e) => e.role || e.company).length;
+      const skillCount = (extracted?.skills || []).length;
+      const projCount = (extracted?.projects || []).filter((p) => p.name || p.description).length;
+      notify(`Profile auto-filled (${skillCount} skills, ${expCount} roles, ${projCount} projects)! Review & edit any field below.`);
     } catch (error) {
       console.error(error);
-      notify('Could not read that resume file. Try DOCX, PDF, or TXT.', 'error');
+      notify(error?.message || 'Could not read that resume file. Try DOCX, PDF, or TXT.', 'error');
     } finally {
       setResumeLoading(false);
     }
@@ -769,13 +835,29 @@ export default function App() {
     return <AuthPage onAuthSuccess={handleAuthSuccess} />;
   }
 
+  if (portalMode === 'admin' && isAdminRole(currentUser.role)) {
+    return (
+      <>
+        <AdminPortal
+          currentUser={currentUser}
+          onExitAdmin={() => setPortalMode('workspace')}
+          onLogout={handleLogout}
+          notify={notify}
+        />
+        <Toast toast={toast} />
+      </>
+    );
+  }
+
   const pageTitle =
     page === 'overview'
       ? 'Overview'
       : page === 'discovery'
         ? 'AI Job Discovery'
-        : page === 'agent'
-          ? 'AI Agent'
+        : page === 'career-links'
+          ? 'Career Page Links'
+          : page === 'agent'
+            ? 'AI Agent'
           : page === 'outreach'
             ? 'Outreach Hub'
             : page === 'resumes'
@@ -796,6 +878,7 @@ export default function App() {
         currentUser={currentUser}
         mobileOpen={mobileOpen}
         onNavigate={navigate}
+        onOpenAdmin={() => setPortalMode('admin')}
         onStartNew={() => startNew()}
         onLogout={handleLogout}
         onCloseMobile={() => setMobileOpen(false)}
@@ -835,6 +918,28 @@ export default function App() {
               profile={profile}
               backendStatus={backendStatus}
               onNavigateOutreach={() => navigate('outreach')}
+              onOpenResumeById={async (resumeId) => {
+                let target = history.find((item) => item.id === resumeId);
+                if (!target && backendStatus === 'connected') {
+                  try {
+                    const latest = await api.listResumes();
+                    setHistory(latest);
+                    target = latest.find((item) => item.id === resumeId);
+                  } catch {
+                    /* ignore */
+                  }
+                }
+                if (target) openSavedResume(target);
+              }}
+              onJobsChanged={refreshDashboardMeta}
+              notify={notify}
+            />
+          )}
+
+          {page === 'career-links' && (
+            <CareerLinksPage
+              profile={profile}
+              backendStatus={backendStatus}
               onOpenResumeById={async (resumeId) => {
                 let target = history.find((item) => item.id === resumeId);
                 if (!target && backendStatus === 'connected') {

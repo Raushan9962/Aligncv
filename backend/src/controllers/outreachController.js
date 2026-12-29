@@ -24,13 +24,16 @@ import {
   updateSendBatch,
   upsertOutreachItem,
 } from '../models/outreachModel.js';
+import { recordUserActivity } from '../services/telemetryService.js';
 import { getProfileByUserId } from '../models/profileModel.js';
 import { findResumeByIdForUser, upsertResumeForUser } from '../models/resumeModel.js';
 import { recordAuditEvent } from '../models/sourceJobModel.js';
-import { isSmtpConfigured, sendApplicationEmail } from '../services/emailService.js';
+import { isUserEmailSenderReady, sendPerUserOutreachEmail } from '../services/emailService.js';
+import { getGmailIntegrationStatus } from '../services/gmailOAuthService.js';
 import {
   enrichCompanyContacts,
   getContactDiscoveryJobStatus,
+  isPortalOrAtsHost,
   startContactDiscoveryBatchJob,
 } from '../services/enrichmentService.js';
 import { createDocx, createPdf } from '../services/fileService.js';
@@ -134,7 +137,8 @@ async function sendSingleOutreachRecord({
 
   const smtpConfig = getSmtpForUser(userId, smtpOverride);
   try {
-    const sendRes = await sendApplicationEmail({
+    const sendRes = await sendPerUserOutreachEmail({
+      userId,
       to: email,
       subject: isFollowUp ? item.followUpSubject : item.emailSubject,
       body: isFollowUp ? item.followUpBody : item.emailBody,
@@ -166,6 +170,11 @@ async function sendSingleOutreachRecord({
       entityId: item.id,
       summary: `Dispatched ${isFollowUp ? 'follow-up' : 'interview'} email to ${email} (attachment: ${attachmentFilename})`,
     });
+    recordUserActivity(userId, {
+      eventType: isFollowUp ? 'followup_sent' : 'email_sent',
+      feature: 'outreach_hub',
+      meta: { outreachId: item.id, attachmentFormat: format },
+    });
     return {
       skippedDuplicate: false,
       item: updated,
@@ -186,6 +195,12 @@ async function sendSingleOutreachRecord({
     if (uncertain) {
       updateOutreachById(item.id, userId, { status: 'uncertain', lastError: `Uncertain delivery: ${err.message}` });
     }
+    recordUserActivity(userId, {
+      eventType: 'email_failed',
+      feature: 'outreach_hub',
+      status: 'failed',
+      meta: { outreachId: item.id, error: err?.message || 'Send failed' },
+    });
     throw err;
   }
 }
@@ -193,10 +208,12 @@ async function sendSingleOutreachRecord({
 export function listOutreach(req, res) {
   const items = listOutreachByUserId(req.user.id);
   const smtp = getSmtpForUser(req.user.id);
+  const gmailIntegration = getGmailIntegrationStatus(req.user.id);
   res.json({
     items,
     stats: getOutreachStats(items),
-    smtpConfigured: isSmtpConfigured(smtp),
+    smtpConfigured: isUserEmailSenderReady(req.user.id, smtp),
+    gmailIntegration,
     latestBatch: findLatestSendBatchForUser(req.user.id),
     customResumes: listCustomResumesByUserId(req.user.id),
   });
@@ -251,6 +268,11 @@ export function createOutreach(req, res) {
     approved: Boolean(body.approved),
     attachmentFormat: ['pdf', 'docx', 'custom'].includes(body.attachmentFormat) ? body.attachmentFormat : 'docx',
     customResumeId: String(body.customResumeId || ''),
+  });
+  recordUserActivity(req.user.id, {
+    eventType: 'email_generated',
+    feature: 'outreach_hub',
+    meta: { outreachId: item.id, company: item.company || '' },
   });
 
   res.json({ item });
@@ -359,9 +381,9 @@ export async function sendAllOutreach(req, res, next) {
     const batchKeyPrefix = String(req.body?.idempotencyKey || crypto.randomUUID()).slice(0, 60);
 
     const smtp = getSmtpForUser(req.user.id, smtpOverride);
-    if (!isSmtpConfigured(smtp)) {
+    if (!isUserEmailSenderReady(req.user.id, smtp)) {
       res.status(400).json({
-        detail: 'SMTP credentials not configured. Save your Gmail + App Password in AI Agent settings (or enter below) before sending all emails.',
+        detail: 'Connect Gmail or save your Gmail + App Password in AI Agent settings (or enter SMTP below) before sending all emails.',
       });
       return;
     }
@@ -587,7 +609,7 @@ async function runContactDiscoveryForItem(req, res, forceRefresh) {
     recipientPhone: nextPhone,
     recruiterName: discovery.recruiterName || item.recruiterName,
     recruiterDesignation: discovery.recruiterDesignation || item.recruiterDesignation,
-    companyWebsite: discovery.companyWebsite || companyWebsite,
+    companyWebsite: discovery.companyWebsite || (companyWebsite && !isPortalOrAtsHost(companyWebsite) ? companyWebsite : ''),
     careersUrl: discovery.careersUrl || item.careersUrl,
     contactFormUrl: discovery.contactFormUrl || item.contactFormUrl,
     contactType: discovery.contactType,

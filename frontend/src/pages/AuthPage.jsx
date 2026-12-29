@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CheckCircle2, KeyRound, LockKeyhole, Mail, ShieldCheck, UserRound } from 'lucide-react';
 import Button from '../components/common/Button.jsx';
 import { Field } from '../components/common/Field.jsx';
@@ -11,8 +11,27 @@ export default function AuthPage({ onAuthSuccess }) {
   const [password, setPassword] = useState('');
   const [tokenInput, setTokenInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [googleConfigured, setGoogleConfigured] = useState(false);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
+
+  useEffect(() => {
+    api.gmail.config().then((r) => setGoogleConfigured(Boolean(r?.configured))).catch(() => {});
+  }, []);
+
+  const handleGoogleLogin = async () => {
+    setError('');
+    setLoading(true);
+    try {
+      const res = await api.gmail.loginUrl();
+      if (res?.authUrl) {
+        window.location.href = res.authUrl;
+      }
+    } catch (err) {
+      setError(err.message || 'Google OAuth is not configured on the backend yet.');
+      setLoading(false);
+    }
+  };
 
   const submit = async (event) => {
     event.preventDefault();
@@ -45,9 +64,11 @@ export default function AuthPage({ onAuthSuccess }) {
       const payload =
         mode === 'register'
           ? await api.register({ name: name.trim(), email: email.trim(), password })
-          : await api.login({ email: email.trim(), password });
+          : mode === 'admin'
+            ? await api.admin.login(email.trim(), password)
+            : await api.login({ email: email.trim(), password });
       setAuthToken(payload.token);
-      onAuthSuccess(payload.user, mode === 'register');
+      onAuthSuccess(payload.user, mode === 'register', mode === 'admin');
     } catch (err) {
       setError(err.message || 'Could not sign in. Make sure the backend is running.');
     } finally {
@@ -111,7 +132,7 @@ export default function AuthPage({ onAuthSuccess }) {
             />
           )}
 
-          {(mode === 'register' || mode === 'login' || mode === 'forgot') && (
+          {(mode === 'register' || mode === 'login' || mode === 'admin' || mode === 'forgot') && (
             <Field
               label="Email"
               type="email"
@@ -134,7 +155,7 @@ export default function AuthPage({ onAuthSuccess }) {
             />
           )}
 
-          {(mode === 'register' || mode === 'login' || mode === 'reset') && (
+          {(mode === 'register' || mode === 'login' || mode === 'admin' || mode === 'reset') && (
             <Field
               label={mode === 'reset' ? 'New password' : 'Password'}
               type="password"
@@ -166,12 +187,25 @@ export default function AuthPage({ onAuthSuccess }) {
                 ? 'Create account & setup profile'
                 : mode === 'login'
                   ? 'Log in to workspace'
-                  : mode === 'forgot'
+                  : mode === 'admin'
+                    ? 'Sign in to Admin Portal'
+                    : mode === 'forgot'
                     ? 'Send reset code'
                     : mode === 'reset'
                       ? 'Reset password'
                       : 'Verify email'}
           </Button>
+          {googleConfigured && (mode === 'register' || mode === 'login') && (
+            <button
+              type="button"
+              onClick={handleGoogleLogin}
+              disabled={loading}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-[12px] font-semibold text-slate-700 transition hover:bg-slate-50"
+            >
+              <Mail size={14} className="text-rose-600" />
+              Continue with Google (Login &amp; Connect Gmail)
+            </button>
+          )}
         </form>
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-[10px] font-semibold text-violet-700">
@@ -196,6 +230,17 @@ export default function AuthPage({ onAuthSuccess }) {
             className="hover:underline"
           >
             {mode === 'verify' ? '← Back to login' : 'Have a verification code?'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode(mode === 'admin' ? 'login' : 'admin');
+              setError('');
+              setInfo('');
+            }}
+            className="hover:underline"
+          >
+            {mode === 'admin' ? 'User login' : 'Admin portal'}
           </button>
         </div>
 

@@ -6,6 +6,7 @@ import {
   deleteSessionByPrefixForUser,
   deleteSessionByToken,
   deleteUserAccountCascade,
+  findSessionWithUser,
   findUserByEmail,
   listSessionsForUser,
   normalizeEmail,
@@ -16,7 +17,13 @@ import {
 } from '../models/userModel.js';
 import { getAgentSettingsRaw } from '../models/agentModel.js';
 import { recordAuditEvent } from '../models/sourceJobModel.js';
-import { isSmtpConfigured, sendApplicationEmail } from '../services/emailService.js';
+import {
+  isSmtpConfigured,
+  isUserEmailSenderReady,
+  sendApplicationEmail,
+  sendPerUserOutreachEmail,
+} from '../services/emailService.js';
+import { getPermissionsForRole, getUserSubscriptionSummary, recordUserActivity } from '../services/telemetryService.js';
 
 const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
@@ -62,11 +69,27 @@ export function register(req, res) {
   }
 
   const user = createUser({ name, email, password });
-  const token = createSession(user.id);
+  const token = createSession(user.id, {
+    clientType: String(req.headers['x-aligncv-client'] || 'web').slice(0, 32),
+    extensionVersion: String(req.headers['x-aligncv-ext-version'] || '').slice(0, 32),
+    ipHint: String(req.ip || '').slice(0, 48),
+    userAgent: req.headers['user-agent'] || '',
+  });
   recordAuditEvent(user.id, { eventType: 'auth_register', entityType: 'user', entityId: user.id, summary: 'Account registered' });
+  recordUserActivity(user.id, { eventType: 'auth_register', feature: 'auth' });
   res.json({
     token,
-    user: { id: user.id, name: user.name, email: user.email, emailVerified: false, createdAt: user.createdAt },
+    user: {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      emailVerified: false,
+      role: user.role,
+      status: user.status,
+      permissions: getPermissionsForRole(user.role),
+      subscription: getUserSubscriptionSummary(user.id),
+      createdAt: user.createdAt,
+    },
   });
 }
 
@@ -83,9 +106,20 @@ export function login(req, res) {
     res.status(401).json({ detail: 'Invalid email or password.' });
     return;
   }
+  if (row.status && row.status !== 'active') {
+    res.status(403).json({ detail: `Your account is ${row.status}. Contact support for assistance.` });
+    return;
+  }
 
-  const token = createSession(row.id);
+  const token = createSession(row.id, {
+    clientType: String(req.headers['x-aligncv-client'] || 'web').slice(0, 32),
+    extensionVersion: String(req.headers['x-aligncv-ext-version'] || '').slice(0, 32),
+    ipHint: String(req.ip || '').slice(0, 48),
+    userAgent: req.headers['user-agent'] || '',
+  });
   recordAuditEvent(row.id, { eventType: 'auth_login', entityType: 'user', entityId: row.id, summary: 'Logged in' });
+  recordUserActivity(row.id, { eventType: 'auth_login', feature: 'auth' });
+  const role = row.role || 'user';
   res.json({
     token,
     user: {
@@ -93,13 +127,22 @@ export function login(req, res) {
       name: row.name,
       email: row.email,
       emailVerified: Boolean(row.email_verified),
+      role,
+      status: row.status || 'active',
+      permissions: getPermissionsForRole(role),
+      subscription: getUserSubscriptionSummary(row.id),
       createdAt: row.created_at,
     },
   });
 }
 
 export function getMe(req, res) {
-  res.json({ user: req.user });
+  res.json({
+    user: {
+      ...req.user,
+      subscription: getUserSubscriptionSummary(req.user.id),
+    },
+  });
 }
 
 export function logout(req, res) {
@@ -108,28 +151,53 @@ export function logout(req, res) {
     res.status(401).json({ detail: 'Authentication required. Please log in.' });
     return;
   }
+  const sess = findSessionWithUser(token);
+  if (sess?.id) {
+    recordUserActivity(sess.id, { eventType: 'auth_logout', feature: 'auth' });
+  }
   deleteSessionByToken(token);
   res.json({ ok: true });
 }
 
 export async function resendVerification(req, res) {
   const smtp = getSystemSmtp(req.user.id);
-  if (!isSmtpConfigured(smtp)) {
+  const canSendViaUser = isUserEmailSenderReady(req.user.id, smtp);
+  const canSendViaEnv = isSmtpConfigured(null, true);
+  if (!canSendViaUser && !canSendViaEnv) {
     res.status(400).json({
       sentViaEmail: false,
-      detail: 'SMTP credentials not configured. Save your Gmail + App Password in AI Agent settings to receive verification emails.',
+      detail:
+        'SMTP / Gmail is not configured yet. Either configure ALIGNCV_SMTP_USER & ALIGNCV_SMTP_PASS in backend/.env, or connect Gmail / save your Gmail App Password in AI Agent settings.',
     });
     return;
   }
   const token = setVerificationTokenForUser(req.user.id);
-  await sendApplicationEmail({
-    to: req.user.email,
-    subject: 'Verify your AlignCV email address',
-    body: `Hello ${req.user.name},\n\nEnter this verification code in AlignCV to verify your email:\n\n${token}\n`,
-    smtpConfig: smtp,
-  });
-  recordAuditEvent(req.user.id, { eventType: 'auth_verification_sent', summary: 'Verification email dispatched' });
-  res.json({ sentViaEmail: true, detail: `Verification code sent to ${req.user.email}.` });
+  const body = `Hello ${req.user.name},\n\nEnter this verification code in AlignCV to verify your email:\n\n${token}\n`;
+  try {
+    if (canSendViaUser) {
+      await sendPerUserOutreachEmail({
+        userId: req.user.id,
+        to: req.user.email,
+        subject: 'Verify your AlignCV email address',
+        body,
+        smtpConfig: smtp,
+      });
+    } else {
+      await sendApplicationEmail({
+        to: req.user.email,
+        subject: 'Verify your AlignCV email address',
+        body,
+        smtpConfig: smtp,
+      });
+    }
+    recordAuditEvent(req.user.id, { eventType: 'auth_verification_sent', summary: 'Verification email dispatched' });
+    res.json({ sentViaEmail: true, detail: `Verification code sent to ${req.user.email}.` });
+  } catch (err) {
+    res.status(400).json({
+      sentViaEmail: false,
+      detail: `Email send failed (${err?.message || 'SMTP error'}). Check Gmail App Password in AI Agent settings or backend/.env ALIGNCV_SMTP_USER / ALIGNCV_SMTP_PASS.`,
+    });
+  }
 }
 
 export function verifyEmail(req, res) {

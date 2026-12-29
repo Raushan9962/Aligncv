@@ -322,16 +322,187 @@ export function getDb() {
       expires_at TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS roles (
+      name TEXT PRIMARY KEY,
+      description TEXT NOT NULL DEFAULT '',
+      permissions_json TEXT NOT NULL DEFAULT '[]',
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS admins (
+      user_id TEXT PRIMARY KEY,
+      role TEXT NOT NULL,
+      granted_by TEXT NOT NULL DEFAULT 'system',
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS user_activities (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      session_id TEXT NOT NULL DEFAULT '',
+      event_type TEXT NOT NULL,
+      feature TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'success',
+      duration_ms INTEGER NOT NULL DEFAULT 0,
+      meta_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS ai_usage_logs (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL DEFAULT '',
+      provider TEXT NOT NULL,
+      model TEXT NOT NULL DEFAULT '',
+      operation TEXT NOT NULL DEFAULT 'tailoring',
+      status TEXT NOT NULL DEFAULT 'success',
+      prompt_tokens INTEGER NOT NULL DEFAULT 0,
+      completion_tokens INTEGER NOT NULL DEFAULT 0,
+      total_tokens INTEGER NOT NULL DEFAULT 0,
+      estimated_cost_usd REAL NOT NULL DEFAULT 0,
+      latency_ms INTEGER NOT NULL DEFAULT 0,
+      error_message TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS api_usage_logs (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL DEFAULT '',
+      method TEXT NOT NULL,
+      path TEXT NOT NULL,
+      status_code INTEGER NOT NULL DEFAULT 200,
+      duration_ms INTEGER NOT NULL DEFAULT 0,
+      client_type TEXT NOT NULL DEFAULT 'web',
+      is_error INTEGER NOT NULL DEFAULT 0,
+      error_message TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS provider_configs (
+      provider TEXT PRIMARY KEY,
+      priority INTEGER NOT NULL DEFAULT 1,
+      model_name TEXT NOT NULL DEFAULT '',
+      enabled INTEGER NOT NULL DEFAULT 1,
+      fallback_provider TEXT NOT NULL DEFAULT '',
+      daily_limit INTEGER NOT NULL DEFAULT 0,
+      monthly_budget_usd REAL NOT NULL DEFAULT 0,
+      cost_per_1m_tokens_usd REAL NOT NULL DEFAULT 0,
+      cost_per_request_usd REAL NOT NULL DEFAULT 0,
+      updated_by TEXT NOT NULL DEFAULT 'system',
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS subscription_plans (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      price_monthly_usd REAL NOT NULL DEFAULT 0,
+      daily_job_limit INTEGER NOT NULL DEFAULT 50,
+      monthly_resume_limit INTEGER NOT NULL DEFAULT 100,
+      monthly_ai_limit INTEGER NOT NULL DEFAULT 200,
+      monthly_email_limit INTEGER NOT NULL DEFAULT 150,
+      monthly_app_limit INTEGER NOT NULL DEFAULT 150,
+      trial_days INTEGER NOT NULL DEFAULT 0,
+      features_json TEXT NOT NULL DEFAULT '[]',
+      is_active INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS user_subscriptions (
+      user_id TEXT PRIMARY KEY,
+      plan_id TEXT NOT NULL DEFAULT 'free',
+      status TEXT NOT NULL DEFAULT 'active',
+      trial_ends_at TEXT,
+      expires_at TEXT,
+      custom_daily_job_limit INTEGER,
+      custom_monthly_resume_limit INTEGER,
+      custom_monthly_ai_limit INTEGER,
+      custom_monthly_email_limit INTEGER,
+      custom_monthly_app_limit INTEGER,
+      bonus_credits INTEGER NOT NULL DEFAULT 0,
+      used_credits INTEGER NOT NULL DEFAULT 0,
+      amount_paid_usd REAL NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS admin_audit_logs (
+      id TEXT PRIMARY KEY,
+      admin_user_id TEXT NOT NULL,
+      admin_email TEXT NOT NULL DEFAULT '',
+      admin_role TEXT NOT NULL DEFAULT '',
+      action TEXT NOT NULL,
+      target_type TEXT NOT NULL DEFAULT '',
+      target_id TEXT NOT NULL DEFAULT '',
+      reason TEXT NOT NULL DEFAULT '',
+      meta_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS system_events (
+      id TEXT PRIMARY KEY,
+      severity TEXT NOT NULL DEFAULT 'info',
+      component TEXT NOT NULL DEFAULT 'api',
+      event_type TEXT NOT NULL,
+      message TEXT NOT NULL,
+      meta_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS notification_templates (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'announcement',
+      subject TEXT NOT NULL,
+      body TEXT NOT NULL,
+      updated_by TEXT NOT NULL DEFAULT 'system',
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS platform_settings (
+      key TEXT PRIMARY KEY,
+      value_json TEXT NOT NULL DEFAULT '{}',
+      updated_by TEXT NOT NULL DEFAULT 'system',
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS extension_telemetry (
+      user_id TEXT PRIMARY KEY,
+      extension_version TEXT NOT NULL DEFAULT '',
+      connected INTEGER NOT NULL DEFAULT 0,
+      last_sync_at TEXT,
+      captures_count INTEGER NOT NULL DEFAULT 0,
+      match_requests INTEGER NOT NULL DEFAULT 0,
+      resume_requests INTEGER NOT NULL DEFAULT 0,
+      error_count INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS user_email_integrations (
+      user_id TEXT PRIMARY KEY,
+      provider TEXT NOT NULL DEFAULT 'google_gmail',
+      google_email TEXT NOT NULL DEFAULT '',
+      access_token_enc TEXT NOT NULL DEFAULT '',
+      refresh_token_enc TEXT NOT NULL DEFAULT '',
+      token_expires_at TEXT,
+      scopes TEXT NOT NULL DEFAULT '',
+      connected_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
   ensureColumns(db, 'users', [
     ['email_verified', 'INTEGER NOT NULL DEFAULT 0'],
     ['verification_token', "TEXT NOT NULL DEFAULT ''"],
     ['reset_token', "TEXT NOT NULL DEFAULT ''"],
     ['reset_expires_at', 'TEXT'],
+    ['role', "TEXT NOT NULL DEFAULT 'user'"],
+    ['status', "TEXT NOT NULL DEFAULT 'active'"],
+    ['last_login_at', 'TEXT'],
+    ['last_active_at', 'TEXT'],
+    ['deletion_requested_at', 'TEXT'],
+  ]);
+  ensureColumns(db, 'sessions', [
+    ['last_seen_at', 'TEXT'],
+    ['current_feature', "TEXT NOT NULL DEFAULT ''"],
+    ['client_type', "TEXT NOT NULL DEFAULT 'web'"],
+    ['extension_version', "TEXT NOT NULL DEFAULT ''"],
+    ['ip_hint', "TEXT NOT NULL DEFAULT ''"],
+    ['user_agent', "TEXT NOT NULL DEFAULT ''"],
   ]);
   ensureColumns(db, 'resumes', [['user_id', 'TEXT']]);
   ensureColumns(db, 'agent_settings', [['groq_api_key', "TEXT NOT NULL DEFAULT ''"]]);
-  ensureColumns(db, 'agent_runs', [['cancelled', 'INTEGER NOT NULL DEFAULT 0']]);
+  ensureColumns(db, 'agent_runs', [
+    ['cancelled', 'INTEGER NOT NULL DEFAULT 0'],
+    ['duration_ms', 'INTEGER NOT NULL DEFAULT 0'],
+    ['error_message', "TEXT NOT NULL DEFAULT ''"],
+  ]);
   ensureColumns(db, 'jobs', [
     ['company_website', "TEXT NOT NULL DEFAULT ''"],
     ['industry', "TEXT NOT NULL DEFAULT ''"],
@@ -377,7 +548,80 @@ export function getDb() {
     ['interview_notes', "TEXT NOT NULL DEFAULT ''"],
     ['reply_snippet', "TEXT NOT NULL DEFAULT ''"],
   ]);
+  seedPlatformDefaults(db);
   dbInstance = db;
   dbInstancePath = targetPath;
   return db;
+}
+
+function seedPlatformDefaults(db) {
+  const now = utcNow();
+  const roleDefs = [
+    ['super_admin', 'Complete platform control, admin management, providers, billing & audited support access', ['*']],
+    ['admin', 'User management, job sources, notifications, plans, system health & reports', ['overview:read', 'live:read', 'users:read', 'users:write', 'jobs:manage', 'resumes:meta', 'agents:read', 'emails:read', 'extension:read', 'plans:write', 'payments:read', 'notifications:write', 'reports:read', 'health:read', 'background:write', 'audit:read']],
+    ['support_admin', 'Support access: user inspection, credits reset, notifications & audited resume view', ['overview:read', 'live:read', 'users:read', 'users:support', 'resumes:meta', 'resumes:inspect', 'agents:read', 'emails:read', 'extension:read', 'notifications:write', 'audit:read']],
+    ['analytics_admin', 'Read-only metrics, AI/API usage, expense analytics, CSV exports & system health', ['overview:read', 'live:read', 'users:read', 'jobs:read', 'agents:read', 'providers:read', 'usage:read', 'expenses:read', 'payments:read', 'reports:read', 'health:read']],
+    ['user', 'Standard candidate workspace & job automation permissions', ['workspace:self']],
+  ];
+  const insertRole = db.prepare('INSERT OR IGNORE INTO roles(name, description, permissions_json, updated_at) VALUES(?, ?, ?, ?)');
+  for (const [name, desc, perms] of roleDefs) {
+    insertRole.run(name, desc, JSON.stringify(perms), now);
+  }
+
+  const plans = [
+    ['free', 'Free', 0, 50, 100, 300, 150, 150, 0, ['Job discovery & matching', 'Tailored A4 DOCX/PDF resumes', 'Outreach drafts & manual review']],
+    ['basic', 'Basic', 9, 120, 250, 800, 400, 400, 7, ['Everything in Free', 'Extended daily job discovery', 'Scheduled background runs']],
+    ['pro', 'Pro', 29, 350, 1000, 3000, 1500, 1500, 14, ['Everything in Basic', 'Priority Groq/Gemini models', 'Bulk Outreach & Follow-ups']],
+    ['premium', 'Premium', 79, 1000, 5000, 15000, 5000, 5000, 14, ['Unlimited workflows', 'Dedicated AI budget pool', 'Full Career Agent Automation']],
+    ['custom', 'Custom', 0, 500, 2000, 5000, 2000, 2000, 0, ['Custom enterprise quotas & billing']],
+  ];
+  const insertPlan = db.prepare(
+    `INSERT OR IGNORE INTO subscription_plans(
+      id, name, price_monthly_usd, daily_job_limit, monthly_resume_limit, monthly_ai_limit,
+      monthly_email_limit, monthly_app_limit, trial_days, features_json, is_active, updated_at
+    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+  );
+  for (const [id, name, price, dj, mr, ma, me, mapp, trial, feats] of plans) {
+    insertPlan.run(id, name, price, dj, mr, ma, me, mapp, trial, JSON.stringify(feats), now);
+  }
+
+  const providers = [
+    ['groq', 1, process.env.GROQ_MODEL || 'openai/gpt-oss-120b', 1, 'gemini', 2000, 50, 0.25, 0],
+    ['gemini', 2, process.env.GEMINI_MODEL || 'gemini-2.5-flash', 1, 'openai', 1500, 50, 0.35, 0],
+    ['openai', 3, process.env.OPENAI_MODEL || 'gpt-4o-mini', 1, 'local', 1000, 50, 0.60, 0],
+    ['serper', 1, 'google-serper', 1, 'brave', 1000, 30, 0, 0.001],
+    ['brave', 2, 'brave-web-search', 1, 'duckduckgo_html', 500, 20, 0, 0.003],
+  ];
+  const insertProvider = db.prepare(
+    `INSERT OR IGNORE INTO provider_configs(
+      provider, priority, model_name, enabled, fallback_provider, daily_limit,
+      monthly_budget_usd, cost_per_1m_tokens_usd, cost_per_request_usd, updated_by, updated_at
+    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 'system', ?)`,
+  );
+  for (const p of providers) {
+    insertProvider.run(...p, now);
+  }
+
+  const templates = [
+    ['tpl-welcome', 'Feature Announcement', 'feature', 'New in AlignCV: Autonomous Career Page Discovery', 'AlignCV now discovers hiring company career pages matched to your profile. Visit AI Job Discovery to try it out.', 'system', now],
+    ['tpl-maint', 'Maintenance Notice', 'maintenance', 'Scheduled Maintenance Window', 'AlignCV will undergo brief maintenance. Your saved resumes and outreach drafts remain safe.', 'system', now],
+    ['tpl-sub', 'Subscription Reminder', 'subscription', 'Subscription Renewal Reminder', 'Your current AlignCV subscription period is approaching renewal. Review your usage limits in workspace.', 'system', now],
+    ['tpl-limit', 'Usage Limit Alert', 'usage_limit', 'Approaching Monthly Quota', 'You have consumed over 80% of your monthly AI/resume quota. Contact support or upgrade your plan.', 'system', now],
+  ];
+  const insertTpl = db.prepare('INSERT OR IGNORE INTO notification_templates(id, name, kind, subject, body, updated_by, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?)');
+  for (const t of templates) insertTpl.run(...t);
+
+  db.prepare('INSERT OR IGNORE INTO platform_settings(key, value_json, updated_by, updated_at) VALUES(?, ?, ?, ?)').run(
+    'global',
+    JSON.stringify({
+      maintenanceMode: false,
+      maintenanceBanner: '',
+      globalMonthlyBudgetUsd: 100,
+      budgetAlertPercent: 80,
+      enforcePlanLimits: true,
+      enforceBudgetCap: false,
+    }),
+    'system',
+    now,
+  );
 }

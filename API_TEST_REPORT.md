@@ -1,21 +1,37 @@
-# AlignCV — API Test Report
+# AlignCV – External & Backend API Test Report
 
-## 1. Endpoint Inventory & Coverage
+> **Security Notice:** No API keys, passwords, or full credential values are printed in this report.
 
-All **50 backend REST endpoints** were inspected across `backend/src/routes/*.js` and exercised against isolated temporary SQLite databases (`ALIGNCV_DB_PATH`).
+## 1. Real External API Verification Results (Live Calls, Isolated Test DB)
 
-| Route Group | Endpoints | Verified Behavior | Status |
-| :--- | :--- | :--- | :--- |
-| Health (`index.js`) | `GET /api/health` | Returns DB status, active AI provider (`groq` when env key set) without leaking secrets | `PASS` |
-| Auth (`authRoutes.js`) | `POST /register`, `POST /login`, `GET /me`, `POST /logout`, `POST /verify-email`, `POST /resend-verification`, `POST /forgot-password`, `POST /reset-password`, `GET /sessions`, `DELETE /sessions/:prefix`, `DELETE /account` | Duplicate email `409`; unauth `401`; expired session `401`; reset expiry `400`; old password rejected `401`; session revoke `200`; cascade account delete with password check | `PASS` |
-| Profile (`profileRoutes.js`) | `GET /api/profile`, `PUT /api/profile` | Extended fields (`github`, `portfolio`, `totalExperience`, `expectedSalary`, `noticePeriod`, `workMode`) persist per user | `PASS` |
-| Resumes & Analysis (`resumeRoutes.js`) | `POST /jd/analyze`, `POST /resume/parse`, `POST /resume/tailor`, `GET/POST/DELETE /resumes/:id`, `PATCH /resumes/:id/status`, `GET /resumes/:id/export.docx`, `GET /resumes/:id/export.pdf`, `POST /email/draft`, `POST /email/send` | Cross-user read/delete blocked (`404`); empty upload `422`; `.exe` `415`; corrupt PDF `422`; prompt injection detected; native `%PDF-` parsed by `pdfjs-dist` and `.docx` parsed by `mammoth` | `PASS` |
-| Sources, Jobs & Audit (`sourceRoutes.js`) | `GET/PUT /sources`, `GET /jobs`, `PATCH /jobs/:id/expire`, `POST /jobs/:id/queue`, `GET /audit/events` | Match weights, portal capabilities, URL deduplication preserving existing fields, multi-filter `/jobs` queries, expiration toggle, audit trail logging | `PASS` |
-| AI Agent (`agentRoutes.js`) | `GET/PUT /agent/settings`, `GET /agent/runs`, `POST /agent/runs/:id/cancel`, `POST /agent/discover`, `POST /agent/run` | Concurrent runs succeed; run cancellation sets flag; settings endpoints never echo stored API keys or SMTP passwords | `PASS` |
-| Outreach & Bulk Send (`outreachRoutes.js`) | `GET/POST /outreach`, `POST /approve`, `POST /send-all`, `GET /batches/latest`, `POST /batches/:batchId/cancel`, `GET /attempts`, `PATCH/DELETE /:id`, `POST /:id/send`, `POST /:id/followup`, `POST /:id/whatsapp` | Approval gate (`422` unapproved when `requireApproved: true`), idempotent replay returns `200` without duplicate email, socket timeout marks `uncertain` & blocks retry (`409`), duplicate email blocked (`409`), follow-up blocked after reply (`409`), WhatsApp consent enforced (`403` / `501`) | `PASS` |
+| Provider | Key Configured | Test Result | Measured Latency | Observed Evidence |
+|---|---|---|---|---|
+| **Groq API** | Yes | **PASS** | 1329 ms | Verified model `openai/gpt-oss-120b`; real JSON resume summary + interview request email returned; 2 successful calls + 1 transient rate/failure cleanly caught and fell back to `local-rules` with `$0` failure cost. |
+| **Serper API** | Yes | **PASS** | 14355 ms | Discovered live career URLs (`careers.gorinsystems.com`, `jobs.helloinnovation.com`), location query (`Full Stack Developer Bengaluru` -> 3 URLs), empty query rejected cleanly; crawled 2 live jobs directly from Serper target site. |
+| **Gemini API** | **No** | **BLOCKED** | N/A | GEMINI_API_KEY not configured in backend/.env. Controlled simulation in `test_complete_150plus.mjs` verified Gemini failure tracking, alerting, and fallback behavior. |
+| **OpenAI API** | **No** | **BLOCKED (Not Configured)** | N/A | `OPENAI_API_KEY` not configured in `backend/.env`. |
 
-## 2. Test Execution Evidence
+## 2. Live E2E Pipeline (Remotive + Arbeitnow + Serper + Groq)
+- Scanned: **78** jobs across Remotive (12), Arbeitnow (60), and Serper-discovered Company Career Pages (6)
+- Matched: **4** jobs
+- Tailored & Queued for Review (Zero Auto-Send): **2** jobs (first queued job tailored by `groq:openai/gpt-oss-120b`, ATS score `87/100`, discovered official contact form `https://www.helloinnovation.com/contact/`).
 
-- Command: `node .../test_acceptance_all.mjs` -> **12 / 12 PASS** (exit code `0`).
-- Live external discovery & Groq verification: `node .../test_live_groq_discovery.mjs` (`BypassSandbox: true`) -> **PASS** (`groq:openai/gpt-oss-120b` + Remotive + Arbeitnow).
-- Note on email delivery: All email sending tests executed against an in-process mock SMTP server on `127.0.0.1`. Live Gmail delivery was not executed automatically.
+## 3. Recorded `ai_usage_logs` & Estimated API Expenses During Live Test
+> Note: Costs below are **estimated USD** computed from `provider_configs` rates (`groq: $0.25/1M tokens`, `serper: $0.001/request`, `failed: $0`), not live billing invoices.
+
+| Provider | Model | Operation | Status | Input Tokens | Output Tokens | Total Tokens | Est. Cost (USD) | Latency |
+|---|---|---|---|---|---|---|---|---|
+| groq | openai/gpt-oss-120b | agent_tailoring | **success** | 208 | 478 | 686 | $0.000171 | 941 ms |
+| serper | google-serper | company_web_search | **success** | 0 | 0 | 0 | $0.001 | 2808 ms |
+| serper | google-serper | company_web_search | **success** | 0 | 0 | 0 | $0.001 | 1981 ms |
+| serper | google-serper | company_web_search | **success** | 0 | 0 | 0 | $0.001 | 2129 ms |
+| serper | google-serper | company_web_search | **success** | 0 | 0 | 0 | $0.001 | 2643 ms |
+| groq | openai/gpt-oss-120b | agent_tailoring | **success** | 2297 | 1124 | 3421 | $0.000855 | 1644 ms |
+| groq | openai/gpt-oss-120b | agent_tailoring | **failed** | 0 | 0 | 0 | $0 | 43 ms |
+
+- **Total Measured Test Spend:** `$0.005` USD (`groq: $0.001`, `serper: $0.004`, failed calls: `$0`).
+
+## 4. Simulated Failure & Fallback Verification
+- Mock HTTP career server closed port -> handled cleanly with `errors[]` populated.
+- Simulated Gemini/OpenAI failure -> logged `status = 'failed'`, `estimated_cost_usd = 0`, created `system_events` warning, and preserved fallback.
+- Prompt injection strings inside JD -> detected and stripped by `sanitizeUntrustedJdText`.

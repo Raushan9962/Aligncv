@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
-import { utcNow } from '../config/database.js';
+import { getDb, utcNow } from '../config/database.js';
+import { recordUserActivity } from './telemetryService.js';
 import {
   cancelAgentRunForUser,
   createAgentRun,
@@ -11,7 +12,7 @@ import {
 import { hasSentToRecruiter, upsertOutreachItem } from '../models/outreachModel.js';
 import { upsertResumeForUser } from '../models/resumeModel.js';
 import { getUserSourceConfig, recordAuditEvent, upsertJobForUser } from '../models/sourceJobModel.js';
-import { isSmtpConfigured, sendApplicationEmail } from './emailService.js';
+import { isUserEmailSenderReady, sendPerUserOutreachEmail } from './emailService.js';
 import { enrichCompanyContacts } from './enrichmentService.js';
 import { createDocx } from './fileService.js';
 import { generateStructuredJson, resolveActiveProvider } from './llmService.js';
@@ -128,6 +129,7 @@ export async function executeCareerAgent({
   skipEnrichment = false,
   runId: existingRunId = '',
 }) {
+  const agentStartMs = Date.now();
   const settings = getAgentSettingsRaw(userId);
   const sourceCfg = getUserSourceConfig(userId);
   const runId = existingRunId || crypto.randomUUID();
@@ -305,7 +307,13 @@ STRICT RULES:
         baselineTailored: baseTailored,
       });
 
-      const llmRes = await generateStructuredJson({ settings, systemPrompt, userPrompt });
+      const llmRes = await generateStructuredJson({
+        settings,
+        systemPrompt,
+        userPrompt,
+        userId,
+        operation: 'agent_tailoring',
+      });
       if (llmRes.data) {
         providerUsed = llmRes.providerUsed;
         finalTailored = sanitizeAiTailoring(profile, baseTailored, llmRes.data);
@@ -436,7 +444,7 @@ Return ONLY valid JSON with keys: "summary", "skills", "experience".`;
     user: settings.smtpUser,
     pass: settings.smtpPass,
   };
-  const smtpReady = isSmtpConfigured(smtpConfig);
+  const smtpReady = isUserEmailSenderReady(userId, smtpConfig);
   // Require explicit autoSendOverride === true to send directly without user review in Outreach Hub
   const autoPilotEnabled = autoSendOverride === true;
   const duplicateRecruiter = hasSentToRecruiter(userId, emailDraft.to, jobUrl) || hasAutoSentEmailForJob(userId, jobUrl, emailDraft.to);
@@ -454,7 +462,8 @@ Return ONLY valid JSON with keys: "summary", "skills", "experience".`;
             .toLowerCase()
             .replace(/[^a-z0-9]+/g, '_')
             .replace(/^_+|_+$/g, '') || 'resume';
-        await sendApplicationEmail({
+        await sendPerUserOutreachEmail({
+          userId,
           to: emailDraft.to,
           subject: emailDraft.subject,
           body: emailDraft.body,
@@ -566,6 +575,8 @@ Return ONLY valid JSON with keys: "summary", "skills", "experience".`;
     atsScore: atsReview.atsScore,
     trace,
   });
+  const durationMs = Date.now() - agentStartMs;
+  getDb().prepare('UPDATE agent_runs SET duration_ms = ? WHERE id = ?').run(durationMs, run?.id || runId);
 
   recordAuditEvent(userId, {
     eventType: 'agent_run',
@@ -574,6 +585,19 @@ Return ONLY valid JSON with keys: "summary", "skills", "experience".`;
     summary: `Agent prepared resume (${atsReview.atsScore}/100) and outreach for ${resolvedTitle}${resolvedCompany ? ` at ${resolvedCompany}` : ''}`,
     meta: { providerUsed, matchScore: analysis.score, verificationStatus },
   });
+  recordUserActivity(userId, {
+    eventType: 'agent_run',
+    feature: 'ai_agent',
+    durationMs,
+    meta: { providerUsed, matchScore: analysis.score, atsScore: atsReview.atsScore, autoSent },
+  });
+  if (emailDraft?.body) {
+    recordUserActivity(userId, {
+      eventType: 'email_generated',
+      feature: 'outreach_hub',
+      meta: { outreachId: outreachItem?.id || '', company: resolvedCompany },
+    });
+  }
 
   return {
     skippedNoMatch: false,

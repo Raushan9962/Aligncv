@@ -33,34 +33,52 @@ export function verifyPassword(password, storedHash) {
 
 export function findUserByEmail(email) {
   return getDb()
-    .prepare('SELECT id, name, email, password_hash, email_verified, verification_token, reset_token, reset_expires_at, created_at FROM users WHERE email = ?')
+    .prepare(
+      `SELECT id, name, email, password_hash, email_verified, verification_token, reset_token, reset_expires_at,
+              role, status, last_login_at, last_active_at, deletion_requested_at, created_at
+       FROM users WHERE email = ?`,
+    )
     .get(normalizeEmail(email));
 }
 
 export function findUserById(id) {
   return getDb()
-    .prepare('SELECT id, name, email, email_verified, created_at FROM users WHERE id = ?')
+    .prepare(
+      `SELECT id, name, email, email_verified, role, status, last_login_at, last_active_at, deletion_requested_at, created_at
+       FROM users WHERE id = ?`,
+    )
     .get(id);
 }
 
-export function createUser({ name, email, password }) {
+export function createUser({ name, email, password, role = 'user', emailVerified = false }) {
   const id = crypto.randomUUID();
   const createdAt = utcNow();
   const normalizedEmail = normalizeEmail(email);
   const passwordHash = hashPassword(password);
-  const verificationToken = crypto.randomBytes(24).toString('hex');
+  const verificationToken = emailVerified ? '' : crypto.randomBytes(24).toString('hex');
+  const safeRole = ['super_admin', 'admin', 'support_admin', 'analytics_admin', 'user'].includes(role) ? role : 'user';
   getDb()
     .prepare(
-      `INSERT INTO users(id, name, email, password_hash, email_verified, verification_token, created_at)
-       VALUES(?, ?, ?, ?, 0, ?, ?)`,
+      `INSERT INTO users(id, name, email, password_hash, email_verified, verification_token, role, status, last_active_at, created_at)
+       VALUES(?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
     )
-    .run(id, name, normalizedEmail, passwordHash, verificationToken, createdAt);
+    .run(id, name, normalizedEmail, passwordHash, emailVerified ? 1 : 0, verificationToken, safeRole, createdAt, createdAt);
+  getDb()
+    .prepare("INSERT OR IGNORE INTO user_subscriptions(user_id, plan_id, status, updated_at) VALUES(?, 'free', 'active', ?)")
+    .run(id, createdAt);
+  if (safeRole !== 'user') {
+    getDb()
+      .prepare('INSERT OR REPLACE INTO admins(user_id, role, granted_by, is_active, created_at, updated_at) VALUES(?, ?, ?, 1, ?, ?)')
+      .run(id, safeRole, 'system', createdAt, createdAt);
+  }
   return {
     id,
     name,
     email: normalizedEmail,
-    emailVerified: false,
+    emailVerified: Boolean(emailVerified),
     verificationToken,
+    role: safeRole,
+    status: 'active',
     createdAt,
   };
 }
@@ -114,27 +132,57 @@ export function resetPasswordWithToken(token, newPassword) {
   return { ok: true, userId: row.id };
 }
 
-export function createSession(userId) {
+export function createSession(userId, meta = {}) {
   const token = crypto.randomBytes(32).toString('base64url');
   const now = new Date();
   const expires = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
   const createdAt = now.toISOString().replace(/\.\d{3}Z$/, '+00:00');
   const expiresAt = expires.toISOString().replace(/\.\d{3}Z$/, '+00:00');
   getDb()
-    .prepare('INSERT INTO sessions(token, user_id, created_at, expires_at) VALUES(?, ?, ?, ?)')
-    .run(token, userId, createdAt, expiresAt);
+    .prepare(
+      `INSERT INTO sessions(token, user_id, created_at, expires_at, last_seen_at, current_feature, client_type, extension_version, ip_hint, user_agent)
+       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      token,
+      userId,
+      createdAt,
+      expiresAt,
+      createdAt,
+      String(meta.currentFeature || 'login'),
+      String(meta.clientType || 'web'),
+      String(meta.extensionVersion || ''),
+      String(meta.ipHint || ''),
+      String(meta.userAgent || '').slice(0, 180),
+    );
+  getDb().prepare('UPDATE users SET last_login_at = ?, last_active_at = ? WHERE id = ?').run(createdAt, createdAt, userId);
   return token;
 }
 
 export function findSessionWithUser(token) {
   return getDb()
     .prepare(
-      `SELECT u.id, u.name, u.email, u.email_verified, u.created_at, s.expires_at
+      `SELECT u.id, u.name, u.email, u.email_verified, u.role, u.status, u.created_at, s.expires_at, s.client_type
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        WHERE s.token = ?`,
     )
     .get(token);
+}
+
+export function touchSessionActivity(token, userId, { feature = '', clientType = '', extensionVersion = '' } = {}) {
+  const now = utcNow();
+  getDb()
+    .prepare(
+      `UPDATE sessions SET
+         last_seen_at = ?,
+         current_feature = CASE WHEN ? != '' THEN ? ELSE current_feature END,
+         client_type = CASE WHEN ? != '' THEN ? ELSE client_type END,
+         extension_version = CASE WHEN ? != '' THEN ? ELSE extension_version END
+       WHERE token = ?`,
+    )
+    .run(now, feature, feature, clientType, clientType, extensionVersion, extensionVersion, token);
+  getDb().prepare('UPDATE users SET last_active_at = ? WHERE id = ?').run(now, userId);
 }
 
 export function listSessionsForUser(userId, currentToken = '') {
@@ -182,6 +230,13 @@ export function deleteUserAccountCascade(userId) {
       'user_sources',
       'resumes',
       'profiles',
+      'user_activities',
+      'ai_usage_logs',
+      'api_usage_logs',
+      'user_subscriptions',
+      'user_email_integrations',
+      'extension_telemetry',
+      'admins',
       'sessions',
       'audit_events',
     ]) {

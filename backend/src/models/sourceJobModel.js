@@ -289,7 +289,11 @@ export function listJobsForUser(userId, filters = {}) {
 
   const q = String(filters.q || '').trim().toLowerCase();
   const skill = String(filters.skill || '').trim().toLowerCase();
-  const location = String(filters.location || '').trim().toLowerCase();
+  const locationTokens = String(filters.location || '')
+    .toLowerCase()
+    .split(/[,/|]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 2);
   const source = String(filters.source || '').trim().toLowerCase();
   const employmentType = String(filters.employmentType || '').trim().toLowerCase();
   const workMode = String(filters.workMode || '').trim().toLowerCase();
@@ -307,7 +311,10 @@ export function listJobsForUser(userId, filters = {}) {
     if (minScore > 0 && Number(item.matchScore || 0) < minScore) return false;
     if (status && item.status.toLowerCase() !== status) return false;
     if (source && item.source.toLowerCase() !== source) return false;
-    if (location && !item.location.toLowerCase().includes(location)) return false;
+    if (locationTokens.length) {
+      const locHay = `${item.location} ${item.workMode || ''}`.toLowerCase();
+      if (!locationTokens.some((tok) => locHay.includes(tok))) return false;
+    }
     if (employmentType && !item.employmentType.toLowerCase().includes(employmentType)) return false;
     if (workMode) {
       const wm = `${item.workMode} ${item.location} ${item.employmentType}`.toLowerCase();
@@ -366,6 +373,13 @@ export function markJobExpiredForUser(id, userId, isExpired = true) {
     .run(isExpired ? 1 : 0, utcNow(), id, userId);
   if (res.changes === 0) return null;
   return mapJobRow(getDb().prepare('SELECT * FROM jobs WHERE id = ?').get(id));
+}
+
+export function deleteJobForUser(id, userId) {
+  const existing = getJobByIdForUser(id, userId);
+  if (!existing) return null;
+  const res = getDb().prepare('DELETE FROM jobs WHERE id = ? AND user_id = ?').run(id, userId);
+  return res.changes > 0 ? existing : null;
 }
 
 export function recordAuditEvent(userId, { eventType, entityType = '', entityId = '', summary, meta = {} }) {

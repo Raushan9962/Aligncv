@@ -36,11 +36,33 @@
   const IGNORED_EMAIL_DOMAINS = [
     'linkedin.com',
     'naukri.com',
+    'naukriengineering.com',
     'indeed.com',
+    'indeed.co.in',
     'indeedemail.com',
     'foundit.in',
     'monster.com',
+    'monsterindia.com',
     'glassdoor.com',
+    'glassdoor.co.in',
+    'wellfound.com',
+    'angel.co',
+    'instahyre.com',
+    'hirist.tech',
+    'hirist.com',
+    'cutshort.io',
+    'internshala.com',
+    'remotive.com',
+    'arbeitnow.com',
+    'shine.com',
+    'timesjobs.com',
+    'apna.co',
+    'greenhouse.io',
+    'lever.co',
+    'ashbyhq.com',
+    'workday.com',
+    'myworkdayjobs.com',
+    'smartrecruiters.com',
     'sentry.io',
     'example.com',
     'w3.org',
@@ -97,7 +119,7 @@
       const href = unwrapRedirect(anchor.getAttribute('href') || '');
       const label = clean(anchor.textContent || anchor.getAttribute('aria-label') || '').toLowerCase();
       const cls = String(anchor.className || '').toLowerCase();
-      const isPortal = /(linkedin\.com|naukri\.com|indeed\.|glassdoor\.|foundit\.|twitter\.com|x\.com|facebook\.com|instagram\.com|youtube\.com|apple\.com\/app|play\.google\.com)/i.test(href);
+      const isPortal = /(linkedin\.com|naukri\.com|indeed\.|glassdoor\.|foundit\.|wellfound\.com|instahyre\.com|hirist\.|cutshort\.io|internshala\.com|remotive\.com|arbeitnow\.com|shine\.com|timesjobs\.com|apna\.co|greenhouse\.io|lever\.co|ashbyhq\.com|workday\.com|myworkdayjobs\.com|twitter\.com|x\.com|facebook\.com|instagram\.com|youtube\.com|apple\.com\/app|play\.google\.com)/i.test(href);
       if (isPortal) continue;
       if (
         label.includes('website') ||

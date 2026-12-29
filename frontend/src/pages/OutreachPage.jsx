@@ -223,11 +223,9 @@ function OutreachItemCard({
             </h3>
 
             <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
-              {item.location && (
-                <span className="inline-flex items-center gap-1 text-slate-600">
-                  <MapPin size={12} className="text-slate-400" /> {item.location}
-                </span>
-              )}
+              <span className="inline-flex items-center gap-1 text-slate-600">
+                <MapPin size={12} className="text-slate-400" /> Location: {item.location || 'Not Found'}
+              </span>
               <span className="inline-flex items-center gap-1">
                 <Mail size={12} className="text-slate-400" />
                 {form.recipientEmail ? (
@@ -242,7 +240,7 @@ function OutreachItemCard({
                     </button>
                   </>
                 ) : (
-                  <span className="italic text-amber-600">No direct email — use website / contact form / application link</span>
+                  <span className="italic text-amber-700">Email: Not Found — use official website or application link</span>
                 )}
               </span>
               <span className="inline-flex items-center gap-1">
@@ -262,25 +260,33 @@ function OutreachItemCard({
             </div>
 
             <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px]">
-              {item.jobUrl && (
+              {item.jobUrl ? (
                 <a href={item.jobUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-semibold text-violet-600 hover:underline">
                   Job Posting <ExternalLink size={11} />
                 </a>
+              ) : (
+                <span className="text-slate-400">Job Posting: Not Found</span>
               )}
-              {item.companyWebsite && (
+              {item.companyWebsite ? (
                 <a href={item.companyWebsite} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-semibold text-slate-700 hover:underline">
-                  <Globe size={11} /> Official Website <ExternalLink size={10} />
+                  <Globe size={11} /> Official Website ({item.companyWebsite.replace(/^https?:\/\//i, '')}) <ExternalLink size={10} />
                 </a>
+              ) : (
+                <span className="inline-flex items-center gap-1 text-slate-400">
+                  <Globe size={11} /> Official Website: Not Found
+                </span>
               )}
               {item.contactFormUrl && (
                 <a href={item.contactFormUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-semibold text-sky-700 hover:underline">
                   Contact Form <ExternalLink size={10} />
                 </a>
               )}
-              {item.contactSourceUrl && (
+              {item.contactSourceUrl ? (
                 <a href={item.contactSourceUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-slate-500 hover:underline">
-                  View Contact Source <ExternalLink size={10} />
+                  Email / Contact Source <ExternalLink size={10} />
                 </a>
+              ) : (
+                <span className="text-slate-400">Source: Not Found</span>
               )}
               {applyTargetUrl && (
                 <a href={applyTargetUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:underline">
@@ -608,6 +614,7 @@ export default function OutreachPage({ backendStatus, onOpenResumeById, onQueueC
     interviewsScheduled: 0,
   });
   const [smtpConfigured, setSmtpConfigured] = useState(false);
+  const [gmailIntegration, setGmailIntegration] = useState({ configuredOnServer: false, connected: false, googleEmail: '' });
   const [customResumes, setCustomResumes] = useState([]);
   const [uploadingCustom, setUploadingCustom] = useState(false);
   const customFileRef = useRef(null);
@@ -651,6 +658,7 @@ export default function OutreachPage({ backendStatus, onOpenResumeById, onQueueC
       const res = await api.listOutreach();
       syncStats(res.items, res.stats);
       setSmtpConfigured(Boolean(res.smtpConfigured));
+      if (res.gmailIntegration) setGmailIntegration(res.gmailIntegration);
       if (Array.isArray(res.customResumes)) setCustomResumes(res.customResumes);
       if (res.latestBatch) setLatestBatch(res.latestBatch);
     } catch (error) {
@@ -1012,6 +1020,53 @@ export default function OutreachPage({ backendStatus, onOpenResumeById, onQueueC
             <Button size="sm" variant="secondary" icon={Upload} onClick={() => customFileRef.current?.click()} disabled={uploadingCustom}>
               {uploadingCustom ? 'Uploading…' : customResumes.length ? 'Upload Another PDF/DOCX' : 'Upload My Own Resume'}
             </Button>
+          </div>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-[11px]">
+        <div className="min-w-0">
+          <strong className="text-slate-800">Verified Sender Account (Gmail OAuth2):</strong>{' '}
+          <span className="text-slate-500">
+            {gmailIntegration.connected
+              ? `Connected as ${gmailIntegration.googleEmail} — all outreach emails send from your own Gmail account.`
+              : gmailIntegration.configuredOnServer
+                ? 'Connect your Gmail account in 1 click so applications send directly from your email ID.'
+                : 'To enable 1-click Gmail login & sending for all users, configure GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET in backend/.env (or use per-user Gmail App Password below).'}
+          </span>
+        </div>
+        {backendStatus === 'connected' && (
+          <div className="flex items-center gap-2">
+            {gmailIntegration.connected ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={async () => {
+                  try {
+                    const next = await api.gmail.disconnect();
+                    setGmailIntegration(next);
+                    await loadOutreach();
+                    notify('Gmail account disconnected.');
+                  } catch (err) { notify(err.message || 'Could not disconnect Gmail.', 'error'); }
+                }}
+              >
+                Disconnect Gmail
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                icon={Mail}
+                disabled={!gmailIntegration.configuredOnServer}
+                onClick={async () => {
+                  try {
+                    const res = await api.gmail.connectUrl('outreach');
+                    if (res?.authUrl) window.location.href = res.authUrl;
+                  } catch (err) { notify(err.message || 'Google OAuth unavailable', 'error'); }
+                }}
+              >
+                Connect with Gmail
+              </Button>
+            )}
           </div>
         )}
       </div>

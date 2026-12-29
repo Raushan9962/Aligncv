@@ -156,6 +156,7 @@ export const api = {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ isExpired }),
   }),
+  deleteJob: (id) => request(`/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   queueJob: (id) => request(`/jobs/${encodeURIComponent(id)}/queue`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -266,6 +267,118 @@ export const api = {
   markNotificationRead: (id = 'all') => request(`/notifications/${encodeURIComponent(id)}/read`, {
     method: 'PATCH',
   }),
+  admin: {
+    login: (email, password) => request('/admin/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    }),
+    overview: (range = 'month') => request(`/admin/overview?range=${encodeURIComponent(range)}`),
+    live: () => request('/admin/live'),
+    users: (params = {}) => {
+      const sp = new URLSearchParams();
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && v !== '') sp.set(k, String(v));
+      });
+      return request(`/admin/users?${sp.toString()}`);
+    },
+    userDetail: (id) => request(`/admin/users/${encodeURIComponent(id)}`),
+    setUserStatus: (id, status, reason = '') => request(`/admin/users/${encodeURIComponent(id)}/status`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status, reason }),
+    }),
+    updateUserSubscription: (id, payload) => request(`/admin/users/${encodeURIComponent(id)}/subscription`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+    notifyUser: (id, payload) => request(`/admin/users/${encodeURIComponent(id)}/notify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+    deleteUser: (id, reason = '') => request(`/admin/users/${encodeURIComponent(id)}?reason=${encodeURIComponent(reason)}`, {
+      method: 'DELETE',
+    }),
+    activities: (params = {}) => {
+      const sp = new URLSearchParams(params);
+      return request(`/admin/activities?${sp.toString()}`);
+    },
+    jobs: (params = {}) => {
+      const sp = new URLSearchParams(params);
+      return request(`/admin/jobs?${sp.toString()}`);
+    },
+    resumes: (params = {}) => {
+      const sp = new URLSearchParams(params);
+      return request(`/admin/resumes?${sp.toString()}`);
+    },
+    inspectResume: (id, reason) => request(`/admin/resumes/${encodeURIComponent(id)}/inspect`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason }),
+    }),
+    agents: (params = {}) => {
+      const sp = new URLSearchParams(params);
+      return request(`/admin/agents?${sp.toString()}`);
+    },
+    providers: () => request('/admin/providers'),
+    updateProvider: (provider, payload) => request(`/admin/providers/${encodeURIComponent(provider)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+    apiUsage: (limit = 50) => request(`/admin/api-usage?limit=${limit}`),
+    expenses: () => request('/admin/expenses'),
+    downloadCsv: (type = 'expenses') => requestBlob(`/admin/reports/export.csv?type=${encodeURIComponent(type)}`),
+    emails: () => request('/admin/emails'),
+    applications: () => request('/admin/applications'),
+    extension: () => request('/admin/extension'),
+    plans: () => request('/admin/plans'),
+    savePlan: (id, payload) => request(`/admin/plans/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+    payments: () => request('/admin/payments'),
+    systemHealth: () => request('/admin/system-health'),
+    backgroundJobs: () => request('/admin/background-jobs'),
+    runSchedulerTick: () => request('/admin/background-jobs/tick', { method: 'POST' }),
+    notifications: () => request('/admin/notifications'),
+    broadcastNotification: (payload) => request('/admin/notifications/broadcast', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+    saveNotificationTemplate: (payload) => request('/admin/notification-templates', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+    admins: () => request('/admin/admins'),
+    assignRole: (userId, role, reason = '') => request(`/admin/admins/${encodeURIComponent(userId)}/role`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role, reason }),
+    }),
+    auditLogs: (params = {}) => {
+      const sp = new URLSearchParams(params);
+      return request(`/admin/audit-logs?${sp.toString()}`);
+    },
+    getSettings: () => request('/admin/settings'),
+    saveSettings: (payload) => request('/admin/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  },
+  gmail: {
+    config: () => request('/integrations/gmail/config'),
+    loginUrl: () => request('/integrations/gmail/login-url'),
+    connectUrl: (returnPage = 'outreach') => request(`/integrations/gmail/connect-url?returnPage=${encodeURIComponent(returnPage)}`),
+    status: () => request('/integrations/gmail/status'),
+    disconnect: () => request('/integrations/gmail', { method: 'DELETE' }),
+  },
 };
 
 export function downloadBlob(blob, filename) {

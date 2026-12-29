@@ -1,10 +1,57 @@
 import nodemailer from 'nodemailer';
 import { HttpError } from '../middleware/errorHandler.js';
+import { getGmailIntegrationStatus, sendEmailViaGmailOAuth } from './gmailOAuthService.js';
 
-export function isSmtpConfigured(smtpConfig = null) {
-  const user = smtpConfig?.user || process.env.ALIGNCV_SMTP_USER;
-  const pass = smtpConfig?.pass || process.env.ALIGNCV_SMTP_PASS;
+export function isSmtpConfigured(smtpConfig = null, allowEnvFallback = true) {
+  const user = smtpConfig?.user || (allowEnvFallback ? process.env.ALIGNCV_SMTP_USER : '');
+  const pass = smtpConfig?.pass || (allowEnvFallback ? process.env.ALIGNCV_SMTP_PASS : '');
   return Boolean(user && pass);
+}
+
+export function isUserEmailSenderReady(userId, smtpConfig = null) {
+  const gmail = userId ? getGmailIntegrationStatus(userId) : { connected: false };
+  return Boolean(gmail.connected || (smtpConfig?.user && smtpConfig?.pass));
+}
+
+export async function sendPerUserOutreachEmail({
+  userId,
+  to,
+  subject,
+  body,
+  replyTo = '',
+  attachmentBuffer = null,
+  attachmentFilename = 'tailored_resume.docx',
+  smtpConfig = null,
+}) {
+  const gmailStatus = userId ? getGmailIntegrationStatus(userId) : { connected: false };
+  if (gmailStatus.connected) {
+    return sendEmailViaGmailOAuth(userId, {
+      to,
+      subject,
+      body,
+      replyTo: replyTo || gmailStatus.googleEmail,
+      attachmentBuffer,
+      attachmentFilename,
+    });
+  }
+
+  if (smtpConfig?.user && smtpConfig?.pass) {
+    return sendApplicationEmail({
+      to,
+      subject,
+      body,
+      replyTo: replyTo || smtpConfig.user,
+      attachmentBuffer,
+      attachmentFilename,
+      smtpConfig,
+      strictPerUser: true,
+    });
+  }
+
+  throw new HttpError(
+    400,
+    'Connect your Gmail account ("Connect with Gmail") or save your personal Gmail App Password in AI Agent settings so outreach emails send from your own email ID.',
+  );
 }
 
 export async function sendApplicationEmail({
@@ -15,12 +62,13 @@ export async function sendApplicationEmail({
   attachmentBuffer = null,
   attachmentFilename = 'tailored_resume.docx',
   smtpConfig = null,
+  strictPerUser = false,
 }) {
-  const host = String(smtpConfig?.host || process.env.ALIGNCV_SMTP_HOST || 'smtp.gmail.com').trim();
-  const port = Number(smtpConfig?.port || process.env.ALIGNCV_SMTP_PORT || 587);
-  const user = String(smtpConfig?.user || process.env.ALIGNCV_SMTP_USER || '').trim();
-  const pass = String(smtpConfig?.pass || process.env.ALIGNCV_SMTP_PASS || '').trim();
-  const from = String(smtpConfig?.from || process.env.ALIGNCV_SMTP_FROM || user).trim();
+  const host = String(smtpConfig?.host || (!strictPerUser ? process.env.ALIGNCV_SMTP_HOST : '') || 'smtp.gmail.com').trim();
+  const port = Number(smtpConfig?.port || (!strictPerUser ? process.env.ALIGNCV_SMTP_PORT : 0) || 587);
+  const user = String(smtpConfig?.user || (!strictPerUser ? process.env.ALIGNCV_SMTP_USER : '') || '').trim();
+  const pass = String(smtpConfig?.pass || (!strictPerUser ? process.env.ALIGNCV_SMTP_PASS : '') || '').trim();
+  const from = String(smtpConfig?.from || (!strictPerUser ? process.env.ALIGNCV_SMTP_FROM : '') || user).trim();
 
   if (!user || !pass) {
     throw new HttpError(
