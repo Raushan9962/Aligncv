@@ -79,10 +79,37 @@ export const api = {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ profile, profileIsDemo }),
   }),
+  listProfiles: () => request('/profiles'),
+  createProfile: (payload) => request('/profiles', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }),
+  updateProfileItem: (id, payload) => request(`/profiles/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }),
+  activateProfile: (id) => request(`/profiles/${encodeURIComponent(id)}/activate`, { method: 'POST' }),
+  deleteProfileItem: (id) => request(`/profiles/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   parseFile: (file) => {
     const form = new FormData();
     form.append('file', file);
     return request('/resume/parse', { method: 'POST', body: form });
+  },
+  checkAtsResume: (payload = {}) => {
+    if (payload.file) {
+      const form = new FormData();
+      form.append('file', payload.file);
+      if (payload.jdText) form.append('jdText', payload.jdText);
+      if (payload.title) form.append('title', payload.title);
+      return request('/resume/ats-check', { method: 'POST', body: form });
+    }
+    return request('/resume/ats-check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
   },
   analyzeJob: (payload) => request('/jd/analyze', {
     method: 'POST',
@@ -241,6 +268,28 @@ export const api = {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ status }),
   }),
+  hideJob: (id, hidden = true) => request(`/jobs/${encodeURIComponent(id)}/hide`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ hidden }),
+  }),
+  reportJob: (id, reason = 'Incorrect or expired listing') => request(`/jobs/${encodeURIComponent(id)}/report`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  }),
+  revalidateJob: (id) => request(`/jobs/${encodeURIComponent(id)}/revalidate`, { method: 'POST' }),
+  getJobPreferences: () => request('/jobs/preferences'),
+  saveJobPreferences: (payload = {}) => request('/jobs/preferences', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }),
+  getSearchHistory: (limit = 20) => request(`/jobs/search-history?limit=${limit}`),
+  listCompanies: (params = {}) => {
+    const sp = new URLSearchParams(params);
+    return request(`/companies?${sp.toString()}`);
+  },
   generateJobCoverLetter: (id, payload = {}) => request(`/jobs/${encodeURIComponent(id)}/cover-letter`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -257,6 +306,9 @@ export const api = {
     body: JSON.stringify(payload),
   }),
   getBackgroundDiscoveryStatus: (jobId) => request(`/jobs/discover-jobs/${encodeURIComponent(jobId)}`),
+  cancelBackgroundDiscovery: (jobId) => request(`/jobs/discover-jobs/${encodeURIComponent(jobId)}/cancel`, {
+    method: 'POST',
+  }),
   getDiscoverySchedule: () => request('/jobs/schedule'),
   saveDiscoverySchedule: (payload = {}) => request('/jobs/schedule', {
     method: 'PUT',
@@ -309,6 +361,25 @@ export const api = {
       const sp = new URLSearchParams(params);
       return request(`/admin/jobs?${sp.toString()}`);
     },
+    deleteJob: (id) => request(`/admin/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    revalidateJob: (id) => request(`/admin/jobs/${encodeURIComponent(id)}/revalidate`, { method: 'POST' }),
+    companies: (params = {}) => {
+      const sp = new URLSearchParams(params);
+      return request(`/admin/companies?${sp.toString()}`);
+    },
+    saveCompany: (payload = {}) => request(
+      payload.id ? `/admin/companies/${encodeURIComponent(payload.id)}` : '/admin/companies',
+      {
+        method: payload.id ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+    ),
+    deleteCompany: (id) => request(`/admin/companies/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    recheckCompany: (id) => request(`/admin/companies/${encodeURIComponent(id)}/recheck`, { method: 'POST' }),
+    companyHistory: (id) => request(`/admin/companies/${encodeURIComponent(id)}/history`),
+    cancelBackgroundJob: (jobId) => request(`/admin/background-jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' }),
+    retryBackgroundJob: (jobId) => request(`/admin/background-jobs/${encodeURIComponent(jobId)}/retry`, { method: 'POST' }),
     resumes: (params = {}) => {
       const sp = new URLSearchParams(params);
       return request(`/admin/resumes?${sp.toString()}`);

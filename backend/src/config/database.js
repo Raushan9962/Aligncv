@@ -476,6 +476,91 @@ export function getDb() {
       connected_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS user_profiles (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      profile_name TEXT NOT NULL DEFAULT 'Primary Profile',
+      preferred_country TEXT NOT NULL DEFAULT '',
+      is_active INTEGER NOT NULL DEFAULT 0,
+      value_json TEXT NOT NULL,
+      profile_is_demo INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS job_preferences (
+      user_id TEXT PRIMARY KEY,
+      profile_id TEXT NOT NULL DEFAULT '',
+      designations_json TEXT NOT NULL DEFAULT '[]',
+      locations_json TEXT NOT NULL DEFAULT '[]',
+      preferred_country TEXT NOT NULL DEFAULT '',
+      experience_range TEXT NOT NULL DEFAULT '',
+      min_experience_years REAL,
+      max_experience_years REAL,
+      job_types_json TEXT NOT NULL DEFAULT '["Full-time"]',
+      work_modes_json TEXT NOT NULL DEFAULT '[]',
+      min_match_score INTEGER NOT NULL DEFAULT 40,
+      salary_min TEXT NOT NULL DEFAULT '',
+      salary_max TEXT NOT NULL DEFAULT '',
+      company_size TEXT NOT NULL DEFAULT '',
+      company_stage TEXT NOT NULL DEFAULT '',
+      required_skills_json TEXT NOT NULL DEFAULT '[]',
+      excluded_companies_json TEXT NOT NULL DEFAULT '[]',
+      max_job_age_days INTEGER NOT NULL DEFAULT 30,
+      max_results INTEGER NOT NULL DEFAULT 15,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS verified_companies (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      normalized_name TEXT NOT NULL,
+      domain TEXT NOT NULL UNIQUE,
+      official_website TEXT NOT NULL DEFAULT '',
+      career_page_url TEXT NOT NULL DEFAULT '',
+      ats_provider TEXT NOT NULL DEFAULT '',
+      ats_board_url TEXT NOT NULL DEFAULT '',
+      industry TEXT NOT NULL DEFAULT '',
+      company_size TEXT NOT NULL DEFAULT '',
+      company_stage TEXT NOT NULL DEFAULT '',
+      headquarters TEXT NOT NULL DEFAULT '',
+      locations_json TEXT NOT NULL DEFAULT '[]',
+      verification_status TEXT NOT NULL DEFAULT 'pending',
+      verification_evidence TEXT NOT NULL DEFAULT '',
+      verified_by TEXT NOT NULL DEFAULT 'agent',
+      is_blocked INTEGER NOT NULL DEFAULT 0,
+      last_verified_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS verification_history (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      check_type TEXT NOT NULL DEFAULT 'career_page',
+      status TEXT NOT NULL DEFAULT 'verified',
+      evidence TEXT NOT NULL DEFAULT '',
+      checked_url TEXT NOT NULL DEFAULT '',
+      http_status INTEGER DEFAULT 0,
+      checked_by TEXT NOT NULL DEFAULT 'agent',
+      checked_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS search_history (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      profile_id TEXT NOT NULL DEFAULT '',
+      profile_name TEXT NOT NULL DEFAULT '',
+      discovery_job_id TEXT NOT NULL DEFAULT '',
+      query TEXT NOT NULL DEFAULT '',
+      criteria_json TEXT NOT NULL DEFAULT '{}',
+      companies_checked INTEGER NOT NULL DEFAULT 0,
+      verified_companies_count INTEGER NOT NULL DEFAULT 0,
+      jobs_extracted INTEGER NOT NULL DEFAULT 0,
+      eligible_count INTEGER NOT NULL DEFAULT 0,
+      duplicates_skipped INTEGER NOT NULL DEFAULT 0,
+      expired_skipped INTEGER NOT NULL DEFAULT 0,
+      final_saved_count INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'completed',
+      duration_ms INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
   `);
   ensureColumns(db, 'users', [
     ['email_verified', 'INTEGER NOT NULL DEFAULT 0'],
@@ -522,6 +607,36 @@ export function getDb() {
     ['contact_form_url', "TEXT NOT NULL DEFAULT ''"],
     ['outreach_id', "TEXT NOT NULL DEFAULT ''"],
     ['resume_id', "TEXT NOT NULL DEFAULT ''"],
+    ['is_hidden', 'INTEGER NOT NULL DEFAULT 0'],
+    ['reported_reason', "TEXT NOT NULL DEFAULT ''"],
+    ['reported_at', 'TEXT'],
+    ['verified_company_id', "TEXT NOT NULL DEFAULT ''"],
+    ['eligibility_status', "TEXT NOT NULL DEFAULT 'eligible'"],
+    ['eligibility_notes', "TEXT NOT NULL DEFAULT ''"],
+    ['last_verified_at', 'TEXT'],
+    ['active_status', "TEXT NOT NULL DEFAULT 'verified'"],
+    ['min_experience', 'REAL'],
+    ['max_experience', 'REAL'],
+    ['preferred_skills_json', "TEXT NOT NULL DEFAULT '[]'"],
+    ['application_deadline', "TEXT NOT NULL DEFAULT ''"],
+    ['profile_id', "TEXT NOT NULL DEFAULT ''"],
+    ['match_breakdown_json', "TEXT NOT NULL DEFAULT '{}'"],
+  ]);
+  ensureColumns(db, 'discovery_jobs', [
+    ['cancelled', 'INTEGER NOT NULL DEFAULT 0'],
+    ['profile_id', "TEXT NOT NULL DEFAULT ''"],
+    ['current_stage', "TEXT NOT NULL DEFAULT 'queued'"],
+    ['stages_json', "TEXT NOT NULL DEFAULT '[]'"],
+    ['criteria_json', "TEXT NOT NULL DEFAULT '{}'"],
+  ]);
+  ensureColumns(db, 'discovery_schedules', [
+    ['profile_id', "TEXT NOT NULL DEFAULT ''"],
+    ['designations_json', "TEXT NOT NULL DEFAULT '[]'"],
+    ['locations_json', "TEXT NOT NULL DEFAULT '[]'"],
+    ['paused', 'INTEGER NOT NULL DEFAULT 0'],
+    ['notify_in_app', 'INTEGER NOT NULL DEFAULT 1'],
+    ['notify_email', 'INTEGER NOT NULL DEFAULT 0'],
+    ['run_history_json', "TEXT NOT NULL DEFAULT '[]'"],
   ]);
   ensureColumns(db, 'outreach_items', [
     ['location', "TEXT NOT NULL DEFAULT ''"],

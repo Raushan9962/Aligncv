@@ -1,4 +1,4 @@
-import { Bot, Compass, Files, LayoutDashboard, Link2, LogOut, Plus, Send, Shield, ShieldCheck, UserRound } from 'lucide-react';
+import { Bot, Compass, FileCheck2, Files, LayoutDashboard, Link2, LogOut, Plus, Send, Shield, ShieldCheck, UserRound } from 'lucide-react';
 import { initials } from '../../utils/helpers.js';
 
 function NavItem({ active, icon: Icon, label, count, onClick }) {
@@ -65,6 +65,7 @@ export default function Sidebar({
             onClick={() => onNavigate('outreach')}
           />
           <NavItem active={page === 'resumes'} icon={Files} label="My resumes" count={historyCount} onClick={() => onNavigate('resumes')} />
+          <NavItem active={page === 'ats-checker'} icon={FileCheck2} label="ATS Resume Check" onClick={() => onNavigate('ats-checker')} />
           <NavItem active={page === 'profile'} icon={UserRound} label="Master profile" onClick={() => onNavigate('profile')} />
         </nav>
 

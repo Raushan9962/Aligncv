@@ -34,6 +34,7 @@ export default function ProfilePage({
   currentUser,
   onUserUpdated,
   onAccountDeleted,
+  onProfileSwitched,
   onResetDemo,
   fromWizard,
   onReturnToBuilder,
@@ -49,10 +50,24 @@ export default function ProfilePage({
   const [accountMsg, setAccountMsg] = useState('');
   const [deletePass, setDeletePass] = useState('');
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [multiProfiles, setMultiProfiles] = useState([]);
+  const [newProfileName, setNewProfileName] = useState('');
+  const [creatingProfile, setCreatingProfile] = useState(false);
+
+  const loadMultiProfiles = async () => {
+    if (backendStatus !== 'connected') return;
+    try {
+      const r = await api.listProfiles();
+      setMultiProfiles(r?.profiles || []);
+    } catch {
+      /* ignore */
+    }
+  };
 
   useEffect(() => {
     if (backendStatus !== 'connected') return;
     api.listSessions().then((r) => setSessions(r?.sessions || [])).catch(() => {});
+    loadMultiProfiles();
   }, [backendStatus]);
 
   const scrollTo = (id) => {
@@ -148,6 +163,95 @@ export default function ProfilePage({
         </div>
       )}
 
+      {backendStatus === 'connected' && (
+        <div className="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-bold text-slate-800">Professional Profiles ({multiProfiles.length})</p>
+              <p className="text-[10px] text-slate-500">
+                Maintain separate profiles (e.g. MERN Stack Developer, Backend Developer, Software Engineer) and switch the active profile for AI Job Discovery.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={newProfileName}
+                onChange={(e) => setNewProfileName(e.target.value)}
+                placeholder="New profile (e.g. MERN Stack Developer)"
+                className="rounded-xl border border-slate-200 px-3 py-1.5 text-[11px] outline-none focus:border-violet-400"
+              />
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={Plus}
+                disabled={creatingProfile || !newProfileName.trim()}
+                onClick={async () => {
+                  setCreatingProfile(true);
+                  try {
+                    const cloned = JSON.parse(JSON.stringify(profile || {}));
+                    cloned.personal = { ...(cloned.personal || {}), role: newProfileName.trim() };
+                    const res = await api.createProfile({
+                      profileName: newProfileName.trim(),
+                      preferredCountry: cloned?.personal?.country || '',
+                      profile: cloned,
+                      isActive: true,
+                    });
+                    setMultiProfiles(res?.profiles || []);
+                    setNewProfileName('');
+                    if (res?.profileItem?.profile) onProfileSwitched?.(res.profileItem.profile);
+                  } finally {
+                    setCreatingProfile(false);
+                  }
+                }}
+              >
+                Create Profile
+              </Button>
+            </div>
+          </div>
+          {multiProfiles.length > 0 && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {multiProfiles.map((mp) => (
+                <div
+                  key={mp.id}
+                  className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-[11px] font-semibold ${
+                    mp.isActive
+                      ? 'border-violet-300 bg-violet-50 text-violet-800'
+                      : 'border-slate-200 bg-slate-50 text-slate-700'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (mp.isActive) return;
+                      const res = await api.activateProfile(mp.id);
+                      setMultiProfiles(res?.profiles || []);
+                      if (res?.profileItem?.profile) onProfileSwitched?.(res.profileItem.profile);
+                    }}
+                  >
+                    {mp.profileName} {mp.isActive ? '• Active' : ''}
+                  </button>
+                  {multiProfiles.length > 1 && (
+                    <button
+                      type="button"
+                      title="Delete profile"
+                      onClick={async () => {
+                        const res = await api.deleteProfileItem(mp.id);
+                        setMultiProfiles(res?.profiles || []);
+                        const nextAct = (res?.profiles || []).find((x) => x.isActive) || res?.profiles?.[0];
+                        if (nextAct?.profile) onProfileSwitched?.(nextAct.profile);
+                      }}
+                      className="text-slate-400 hover:text-rose-600"
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="grid items-start gap-5 lg:grid-cols-[205px_minmax(0,1fr)]">
         <nav className="soft-card sticky top-[84px] hidden p-2 lg:block" aria-label="Profile sections">
           <p className="px-3 pb-2 pt-3 text-[9px] font-bold uppercase tracking-[.13em] text-slate-400">Sections</p>
@@ -194,6 +298,7 @@ export default function ProfilePage({
               <Field label="Current salary / CTC" value={profile.personal?.currentSalary || ''} onChange={(e) => updateProfile('personal.currentSalary', e.target.value)} placeholder="e.g. 8 LPA" />
               <Field label="Expected salary / CTC" value={profile.personal?.expectedSalary || ''} onChange={(e) => updateProfile('personal.expectedSalary', e.target.value)} placeholder="e.g. 12 LPA" />
               <Field label="Preferred locations" value={profile.personal?.preferredLocations || ''} onChange={(e) => updateProfile('personal.preferredLocations', e.target.value)} placeholder="Bengaluru, Remote, Pune" />
+              <Field label="Preferred country" value={profile.personal?.country || ''} onChange={(e) => updateProfile('personal.country', e.target.value)} placeholder="e.g. India, Remote Worldwide" />
               <Field label="Preferred job roles" value={profile.personal?.preferredRoles || ''} onChange={(e) => updateProfile('personal.preferredRoles', e.target.value)} placeholder="Full Stack Developer, React Developer" />
               <label className="block sm:col-span-2">
                 <span className="field-label">Work mode preference</span>

@@ -104,6 +104,10 @@ export function getAdminOverview({ range = 'month' } = {}) {
   const newUsersMonth = db.prepare('SELECT COUNT(*) AS c FROM users WHERE created_at >= ?').get(isoMonth)?.c || 0;
 
   const totalResumes = db.prepare('SELECT COUNT(*) AS c FROM resumes').get()?.c || 0;
+  const totalProfiles = db.prepare('SELECT COUNT(*) AS c FROM user_profiles').get()?.c || 0;
+  const totalCompanies = db.prepare('SELECT COUNT(*) AS c FROM verified_companies').get()?.c || 0;
+  const verifiedCompanies = db.prepare("SELECT COUNT(*) AS c FROM verified_companies WHERE verification_status = 'verified' AND is_blocked = 0").get()?.c || 0;
+  const reportedJobs = db.prepare("SELECT COUNT(*) AS c FROM jobs WHERE reported_reason != ''").get()?.c || 0;
   const totalJobsDiscovered = db.prepare('SELECT COUNT(*) AS c FROM jobs').get()?.c || 0;
   const totalJobMatches = db.prepare('SELECT COUNT(*) AS c FROM jobs WHERE match_score >= 40').get()?.c || 0;
   const totalApplications = db
@@ -178,6 +182,10 @@ export function getAdminOverview({ range = 'month' } = {}) {
       newUsersToday,
       newUsersWeek,
       newUsersMonth,
+      totalProfiles,
+      totalCompanies,
+      verifiedCompanies,
+      reportedJobs,
       totalResumes,
       totalJobsDiscovered,
       totalJobMatches,
@@ -570,6 +578,33 @@ export function getJobDiscoveryAdmin({ page = 1, limit = 20, q = '' } = {}) {
   const totalCollected = db.prepare('SELECT COUNT(*) AS c FROM jobs').get()?.c || 0;
   const expiredCount = db.prepare('SELECT COUNT(*) AS c FROM jobs WHERE is_expired = 1').get()?.c || 0;
   const dupUrls = db.prepare('SELECT COUNT(*) - COUNT(DISTINCT job_url) AS dups FROM jobs').get()?.dups || 0;
+  const totalCompaniesDiscovered = db.prepare('SELECT COUNT(*) AS c FROM verified_companies').get()?.c || 0;
+  const verifiedCompanyWebsites = db.prepare("SELECT COUNT(*) AS c FROM verified_companies WHERE verification_status = 'verified' AND is_blocked = 0").get()?.c || 0;
+  const discoveredCareerPages = db.prepare("SELECT COUNT(*) AS c FROM verified_companies WHERE career_page_url != ''").get()?.c || 0;
+  const scheduledJobsCount = db.prepare('SELECT COUNT(*) AS c FROM discovery_schedules WHERE enabled = 1 AND paused = 0').get()?.c || 0;
+  const duplicatesSkippedTotal = db.prepare('SELECT COALESCE(SUM(duplicates_skipped), 0) AS c FROM search_history').get()?.c || 0;
+  const avgMatchScore = db.prepare('SELECT ROUND(AVG(match_score), 1) AS a FROM jobs WHERE match_score > 0').get()?.a || 0;
+  const searchHistory = db
+    .prepare(
+      `SELECT sh.*, u.email AS user_email
+       FROM search_history sh LEFT JOIN users u ON u.id = sh.user_id
+       ORDER BY sh.created_at DESC LIMIT 30`,
+    )
+    .all()
+    .map((r) => ({
+      id: r.id,
+      userEmail: r.user_email || '',
+      profileName: r.profile_name,
+      query: r.query,
+      companiesChecked: r.companies_checked,
+      verifiedCompaniesCount: r.verified_companies_count,
+      jobsExtracted: r.jobs_extracted,
+      duplicatesSkipped: r.duplicates_skipped,
+      expiredSkipped: r.expired_skipped,
+      finalSavedCount: r.final_saved_count,
+      status: r.status,
+      createdAt: r.created_at,
+    }));
   const byCompany = db
     .prepare(
       `SELECT COALESCE(NULLIF(company, ''), 'Unknown') AS company, COUNT(*) AS jobCount,
@@ -599,7 +634,9 @@ export function getJobDiscoveryAdmin({ page = 1, limit = 20, q = '' } = {}) {
 
   const jobsAll = db
     .prepare(
-      `SELECT j.id, j.title, j.company, j.source, j.location, j.match_score, j.status, j.is_expired, j.discovered_at, u.email AS user_email
+      `SELECT j.id, j.user_id, j.title, j.company, j.source, j.location, j.job_url, j.application_url,
+              j.match_score, j.status, j.is_expired, j.active_status, j.reported_reason, j.last_verified_at,
+              j.discovered_at, u.email AS user_email
        FROM jobs j LEFT JOIN users u ON u.id = j.user_id
        ORDER BY j.discovered_at DESC LIMIT 400`,
     )
@@ -616,13 +653,21 @@ export function getJobDiscoveryAdmin({ page = 1, limit = 20, q = '' } = {}) {
   return {
     stats: {
       totalCollected,
+      activeJobs: Math.max(0, totalCollected - expiredCount),
       expiredCount,
       duplicateAcrossUsers: Math.max(0, Number(dupUrls || 0)),
+      duplicatesSkippedTotal: Number(duplicatesSkippedTotal || 0),
+      totalCompaniesDiscovered,
+      verifiedCompanyWebsites,
+      discoveredCareerPages,
+      scheduledJobsCount,
+      avgMatchScore: Number(avgMatchScore || 0),
       failedTasks: discoveryHistory.filter((d) => d.status === 'failed').length,
     },
     byCompany,
     bySource,
     discoveryHistory,
+    searchHistory,
     jobs: filtered.slice((safePage - 1) * safeLimit, safePage * safeLimit),
     total,
     page: safePage,
@@ -1317,4 +1362,101 @@ export function updatePlatformSettingsAdmin(patch = {}, adminUser) {
     message: `Platform settings updated by ${adminUser.email}`,
   });
   return next;
+}
+
+export function listCompaniesAdmin({ q = '', status = 'all', page = 1, limit = 25 } = {}) {
+  const db = getDb();
+  const rows = db.prepare('SELECT * FROM verified_companies ORDER BY updated_at DESC').all();
+  const cleanQ = String(q || '').trim().toLowerCase();
+  const filtered = rows.filter((r) => {
+    if (status === 'blocked' && !r.is_blocked) return false;
+    if (status && !['all', 'blocked'].includes(status) && r.verification_status !== status) return false;
+    if (cleanQ && !`${r.name} ${r.domain} ${r.industry} ${r.headquarters}`.toLowerCase().includes(cleanQ)) return false;
+    return true;
+  });
+  const safeLimit = Math.max(1, Math.min(100, Number(limit) || 25));
+  const total = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(total / safeLimit));
+  const safePage = Math.max(1, Math.min(totalPages, Number(page) || 1));
+  const companies = filtered.slice((safePage - 1) * safeLimit, safePage * safeLimit).map((r) => ({
+    id: r.id,
+    name: r.name,
+    domain: r.domain,
+    officialWebsite: r.official_website,
+    careerPageUrl: r.career_page_url,
+    atsProvider: r.ats_provider,
+    atsBoardUrl: r.ats_board_url,
+    industry: r.industry,
+    companySize: r.company_size,
+    companyStage: r.company_stage,
+    headquarters: r.headquarters,
+    locations: JSON.parse(r.locations_json || '[]'),
+    verificationStatus: r.verification_status,
+    verificationEvidence: r.verification_evidence,
+    verifiedBy: r.verified_by,
+    isBlocked: Boolean(r.is_blocked),
+    lastVerifiedAt: r.last_verified_at,
+    updatedAt: r.updated_at,
+  }));
+  return { companies, total, page: safePage, totalPages };
+}
+
+export function getAdminJobById(jobId) {
+  return getDb().prepare('SELECT * FROM jobs WHERE id = ?').get(jobId);
+}
+
+export function deleteAdminJobById(jobId, adminUser) {
+  const row = getAdminJobById(jobId);
+  if (!row) return false;
+  getDb().prepare('DELETE FROM jobs WHERE id = ?').run(jobId);
+  recordAdminAudit({
+    adminUserId: adminUser.id,
+    adminEmail: adminUser.email,
+    adminRole: adminUser.role,
+    action: 'admin_job_deleted',
+    targetType: 'job',
+    targetId: jobId,
+    meta: { title: row.title, company: row.company },
+  });
+  return true;
+}
+
+export function updateAdminJobVerification(jobId, { isExpired, activeStatus, checkedAt }, adminUser) {
+  const row = getAdminJobById(jobId);
+  if (!row) return null;
+  getDb()
+    .prepare('UPDATE jobs SET is_expired = ?, active_status = ?, last_verified_at = ?, updated_at = ? WHERE id = ?')
+    .run(isExpired ? 1 : 0, String(activeStatus || 'verified'), checkedAt || utcNow(), utcNow(), jobId);
+  recordAdminAudit({
+    adminUserId: adminUser.id,
+    adminEmail: adminUser.email,
+    adminRole: adminUser.role,
+    action: 'admin_job_revalidated',
+    targetType: 'job',
+    targetId: jobId,
+    meta: { isExpired: Boolean(isExpired), activeStatus },
+  });
+  return getAdminJobById(jobId);
+}
+
+export function getAdminDiscoveryJobRow(jobId) {
+  return getDb().prepare('SELECT * FROM discovery_jobs WHERE id = ?').get(jobId);
+}
+
+export function cancelDiscoveryJobAdmin(jobId, adminUser) {
+  const row = getDb().prepare('SELECT * FROM discovery_jobs WHERE id = ?').get(jobId);
+  if (!row) return null;
+  const now = utcNow();
+  getDb()
+    .prepare("UPDATE discovery_jobs SET status = 'cancelled', cancelled = 1, current_stage = 'cancelled', updated_at = ? WHERE id = ?")
+    .run(now, jobId);
+  recordAdminAudit({
+    adminUserId: adminUser.id,
+    adminEmail: adminUser.email,
+    adminRole: adminUser.role,
+    action: 'admin_background_job_cancelled',
+    targetType: 'discovery_job',
+    targetId: jobId,
+  });
+  return getDb().prepare('SELECT * FROM discovery_jobs WHERE id = ?').get(jobId);
 }

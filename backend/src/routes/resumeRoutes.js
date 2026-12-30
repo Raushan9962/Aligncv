@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { draftApplicationEmail, sendEmailWithResume } from '../controllers/emailController.js';
 import {
   analyzeJd,
+  atsCheckResume,
   deleteResume,
   exportResumeDocx,
   exportResumePdf,
@@ -19,6 +20,7 @@ const router = Router();
 
 router.post('/jd/analyze', requireAuth, analyzeJd);
 router.post('/resume/parse', requireAuth, uploadResumeFile.single('file'), parseResume);
+router.post('/resume/ats-check', requireAuth, uploadResumeFile.single('file'), atsCheckResume);
 router.post('/resume/tailor', requireAuth, tailorResume);
 
 router.get('/resumes', requireAuth, listResumes);

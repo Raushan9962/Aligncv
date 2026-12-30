@@ -5,21 +5,113 @@ import { hasAdminPerm, KpiCard, SkeletonRows } from './adminConstants.jsx';
 
 export function JobDiscoveryAdminPanel({ dark, notify }) {
   const [data, setData] = useState(null);
+  const [companiesData, setCompaniesData] = useState({ companies: [], total: 0 });
+  const [companyForm, setCompanyForm] = useState({ name: '', officialWebsite: '', careerPageUrl: '', industry: '', headquarters: '' });
+  const [selectedHistory, setSelectedHistory] = useState(null);
   const [loading, setLoading] = useState(true);
+
+  const loadAll = async () => {
+    try {
+      const [jobsRes, compRes] = await Promise.all([api.admin.jobs(), api.admin.companies({ limit: 30 })]);
+      setData(jobsRes);
+      setCompaniesData(compRes);
+    } catch (e) {
+      notify(e.message, 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
-    api.admin.jobs().then(setData).catch((e) => notify(e.message, 'error')).finally(() => setLoading(false));
+    loadAll();
   }, []);
+
   if (loading) return <SkeletonRows dark={dark} />;
   const st = data?.stats || {};
   return (
     <div className="space-y-5">
-      <h2 className={`text-[20px] font-bold ${dark ? 'text-white' : 'text-slate-900'}`}>Job Discovery Management</h2>
-      <div className="grid gap-3 sm:grid-cols-4">
-        <KpiCard dark={dark} label="Total Jobs Collected" value={st.totalCollected ?? 0} />
-        <KpiCard dark={dark} label="Expired Jobs" value={st.expiredCount ?? 0} />
-        <KpiCard dark={dark} label="Shared URLs Across Users" value={st.duplicateAcrossUsers ?? 0} />
-        <KpiCard dark={dark} label="Failed Discovery Tasks" value={st.failedTasks ?? 0} />
+      <h2 className={`text-[20px] font-bold ${dark ? 'text-white' : 'text-slate-900'}`}>Job Discovery &amp; Verified Companies Management</h2>
+      <div className="grid gap-3 sm:grid-cols-4 lg:grid-cols-5">
+        <KpiCard dark={dark} label="Total Companies / Verified" value={`${st.totalCompaniesDiscovered ?? companiesData.total ?? 0} / ${st.verifiedCompanyWebsites ?? 0}`} />
+        <KpiCard dark={dark} label="Discovered Career Pages" value={st.discoveredCareerPages ?? 0} />
+        <KpiCard dark={dark} label="Active / Expired Jobs" value={`${st.activeJobs ?? 0} / ${st.expiredCount ?? 0}`} />
+        <KpiCard dark={dark} label="Duplicates Skipped / Avg Match" value={`${st.duplicatesSkippedTotal ?? 0} / ${st.avgMatchScore ?? 0}%`} />
+        <KpiCard dark={dark} label="Scheduled / Failed Tasks" value={`${st.scheduledJobsCount ?? 0} / ${st.failedTasks ?? 0}`} />
       </div>
+
+      {/* Company Verification Registry */}
+      <div className={`rounded-2xl border p-4 ${dark ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-white'}`}>
+        <h3 className="mb-3 text-[13px] font-bold">Verified Companies &amp; Career Portals</h3>
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            try {
+              await api.admin.saveCompany({ ...companyForm, verificationStatus: 'verified' });
+              setCompanyForm({ name: '', officialWebsite: '', careerPageUrl: '', industry: '', headquarters: '' });
+              notify('Verified company saved.');
+              loadAll();
+            } catch (err) {
+              notify(err.message, 'error');
+            }
+          }}
+          className="mb-4 grid gap-2 sm:grid-cols-6 text-[11px]"
+        >
+          <input required value={companyForm.name} onChange={(e) => setCompanyForm((f) => ({ ...f, name: e.target.value }))} placeholder="Company name" className={`rounded-lg border px-2.5 py-1.5 ${dark ? 'border-slate-700 bg-slate-800' : 'border-slate-200'}`} />
+          <input required value={companyForm.officialWebsite} onChange={(e) => setCompanyForm((f) => ({ ...f, officialWebsite: e.target.value }))} placeholder="https://company.com" className={`rounded-lg border px-2.5 py-1.5 ${dark ? 'border-slate-700 bg-slate-800' : 'border-slate-200'}`} />
+          <input value={companyForm.careerPageUrl} onChange={(e) => setCompanyForm((f) => ({ ...f, careerPageUrl: e.target.value }))} placeholder="https://company.com/careers" className={`rounded-lg border px-2.5 py-1.5 ${dark ? 'border-slate-700 bg-slate-800' : 'border-slate-200'}`} />
+          <input value={companyForm.industry} onChange={(e) => setCompanyForm((f) => ({ ...f, industry: e.target.value }))} placeholder="Industry" className={`rounded-lg border px-2.5 py-1.5 ${dark ? 'border-slate-700 bg-slate-800' : 'border-slate-200'}`} />
+          <input value={companyForm.headquarters} onChange={(e) => setCompanyForm((f) => ({ ...f, headquarters: e.target.value }))} placeholder="HQ Location" className={`rounded-lg border px-2.5 py-1.5 ${dark ? 'border-slate-700 bg-slate-800' : 'border-slate-200'}`} />
+          <button type="submit" className="rounded-lg bg-violet-600 px-3 py-1.5 font-semibold text-white hover:bg-violet-700">Add / Verify Company</button>
+        </form>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-[11px]">
+            <thead className={dark ? 'bg-slate-800 text-slate-300' : 'bg-slate-50 text-slate-600'}>
+              <tr><th className="px-3 py-2">Company</th><th className="px-3 py-2">Domain / Career URL</th><th className="px-3 py-2">Status</th><th className="px-3 py-2">Actions</th></tr>
+            </thead>
+            <tbody>
+              {(companiesData.companies || []).map((c) => (
+                <tr key={c.id} className={`border-t ${dark ? 'border-slate-800' : 'border-slate-100'}`}>
+                  <td className="px-3 py-2"><strong>{c.name}</strong><div className="text-[10px] text-slate-400">{c.industry || c.headquarters || '—'}</div></td>
+                  <td className="px-3 py-2"><div>{c.domain}</div><div className="max-w-[260px] truncate text-[10px] text-violet-500">{c.careerPageUrl || c.officialWebsite}</div></td>
+                  <td className="px-3 py-2"><span className={`rounded px-2 py-0.5 text-[10px] font-semibold ${c.isBlocked ? 'bg-rose-500/20 text-rose-400' : c.verificationStatus === 'verified' ? 'bg-emerald-500/20 text-emerald-500' : 'bg-amber-500/20 text-amber-500'}`}>{c.isBlocked ? 'blocked' : c.verificationStatus}</span></td>
+                  <td className="px-3 py-2 space-x-1.5">
+                    <button type="button" onClick={async () => { await api.admin.recheckCompany(c.id); notify('Rechecked career portal.'); loadAll(); }} className="rounded border px-2 py-0.5 hover:bg-violet-500/10">Recheck</button>
+                    <button type="button" onClick={async () => { const h = await api.admin.companyHistory(c.id); setSelectedHistory(h); }} className="rounded border px-2 py-0.5 hover:bg-violet-500/10">History</button>
+                    <button type="button" onClick={async () => { await api.admin.saveCompany({ id: c.id, isBlocked: !c.isBlocked }); loadAll(); }} className="rounded border px-2 py-0.5 hover:bg-amber-500/10">{c.isBlocked ? 'Unblock' : 'Block'}</button>
+                    <button type="button" onClick={async () => { await api.admin.deleteCompany(c.id); loadAll(); }} className="rounded border border-rose-400/40 px-2 py-0.5 text-rose-500 hover:bg-rose-500/10">Delete</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Job Moderation Table */}
+      <div className={`rounded-2xl border p-4 ${dark ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-white'}`}>
+        <h3 className="mb-3 text-[13px] font-bold">Moderated Job Listings ({data?.total || 0})</h3>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-[11px]">
+            <thead className={dark ? 'bg-slate-800 text-slate-300' : 'bg-slate-50 text-slate-600'}>
+              <tr><th className="px-3 py-2">Title / Company</th><th className="px-3 py-2">User</th><th className="px-3 py-2">Status / Health</th><th className="px-3 py-2">Actions</th></tr>
+            </thead>
+            <tbody>
+              {(data?.jobs || []).slice(0, 20).map((j) => (
+                <tr key={j.id} className={`border-t ${dark ? 'border-slate-800' : 'border-slate-100'}`}>
+                  <td className="px-3 py-2"><strong>{j.title}</strong> · {j.company} <div className="text-[10px] text-slate-400">{j.location || j.source}</div></td>
+                  <td className="px-3 py-2">{j.user_email}</td>
+                  <td className="px-3 py-2">{j.status} {j.is_expired ? '· EXPIRED' : ''} {j.reported_reason ? `· Reported: ${j.reported_reason}` : ''}</td>
+                  <td className="px-3 py-2 space-x-1.5">
+                    <button type="button" onClick={async () => { await api.admin.revalidateJob(j.id); notify('Job revalidated.'); loadAll(); }} className="rounded border px-2 py-0.5 hover:bg-violet-500/10">Revalidate</button>
+                    <button type="button" onClick={async () => { await api.admin.deleteJob(j.id); notify('Job deleted.'); loadAll(); }} className="rounded border border-rose-400/40 px-2 py-0.5 text-rose-500 hover:bg-rose-500/10">Remove</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
       <div className="grid gap-4 lg:grid-cols-2">
         <div className={`rounded-2xl border p-4 ${dark ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-white'}`}>
           <h3 className="mb-3 text-[13px] font-bold">Company-Wise Job Stats</h3>
@@ -32,16 +124,63 @@ export function JobDiscoveryAdminPanel({ dark, notify }) {
           </div>
         </div>
         <div className={`rounded-2xl border p-4 ${dark ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-white'}`}>
-          <h3 className="mb-3 text-[13px] font-bold">Discovery Tasks History</h3>
+          <h3 className="mb-3 text-[13px] font-bold">Discovery Tasks &amp; Search History</h3>
           <div className="space-y-2 text-[11px]">
-            {(data?.discoveryHistory || []).slice(0, 12).map((d) => (
-              <div key={d.id} className={`flex justify-between rounded-lg px-3 py-2 ${dark ? 'bg-slate-800' : 'bg-slate-50'}`}>
-                <span>{d.userEmail} · {d.query}</span><span className="font-semibold">{d.status} ({d.foundCount})</span>
+            {(data?.discoveryHistory || []).slice(0, 10).map((d) => (
+              <div key={d.id} className={`flex items-center justify-between gap-2 rounded-lg px-3 py-2 ${dark ? 'bg-slate-800' : 'bg-slate-50'}`}>
+                <span className="truncate">{d.userEmail} · {d.query}</span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="font-semibold">{d.status} ({d.foundCount})</span>
+                  {['failed', 'cancelled'].includes(d.status) && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await api.admin.retryBackgroundJob(d.id);
+                        notify('Restarted failed discovery task.');
+                        loadAll();
+                      }}
+                      className="rounded border px-2 py-0.5 text-[10px] hover:bg-violet-500/10"
+                    >
+                      Restart Task
+                    </button>
+                  )}
+                </div>
               </div>
             ))}
           </div>
+          {(data?.searchHistory || []).length > 0 && (
+            <div className="mt-3 border-t border-slate-500/20 pt-2 space-y-1.5 text-[10px]">
+              <p className="font-bold text-slate-400">Recent Search Audit Trail</p>
+              {data.searchHistory.slice(0, 5).map((sh) => (
+                <div key={sh.id} className="flex justify-between text-slate-500">
+                  <span className="truncate">{sh.userEmail} · {sh.query} ({sh.verifiedCompaniesCount} sites)</span>
+                  <span>Saved {sh.finalSavedCount} · Dup {sh.duplicatesSkipped} · Exp {sh.expiredSkipped}</span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
+
+      {selectedHistory && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+          <div className={`max-h-[80vh] w-full max-w-xl overflow-y-auto rounded-2xl p-5 ${dark ? 'bg-slate-900 text-white' : 'bg-white text-slate-900'}`}>
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-[15px] font-bold">Verification History — {selectedHistory.company?.name}</h3>
+              <button type="button" onClick={() => setSelectedHistory(null)}><X size={16} /></button>
+            </div>
+            <div className="space-y-2 text-[11px]">
+              {(selectedHistory.history || []).map((h) => (
+                <div key={h.id} className={`rounded-lg border p-2.5 ${dark ? 'border-slate-800 bg-slate-800/50' : 'border-slate-200 bg-slate-50'}`}>
+                  <p className="font-semibold">{h.status} · {h.checkType} (HTTP {h.httpStatus || 0})</p>
+                  <p>{h.evidence}</p>
+                  <p className="text-[10px] text-slate-400">{h.checkedUrl} · {h.checkedBy} · {new Date(h.checkedAt).toLocaleString()}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

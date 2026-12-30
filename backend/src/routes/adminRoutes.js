@@ -8,7 +8,10 @@ import {
   auditLogsList,
   backgroundJobs,
   broadcastNotification,
+  cancelBackgroundDiscoveryAdmin,
   changeUserStatus,
+  companiesList,
+  companyHistory,
   emailsAndApplications,
   expensesOverview,
   exportCsvReport,
@@ -24,9 +27,15 @@ import {
   platformSettingsGet,
   platformSettingsPut,
   providersList,
+  recheckCompany,
+  removeAdminJob,
+  removeCompany,
   removeUserAccount,
   resumesOverview,
+  retryBackgroundDiscoveryAdmin,
+  revalidateAdminJob,
   runSchedulerTickNow,
+  saveCompany,
   saveNotificationTemplate,
   savePlan,
   systemHealth,
@@ -56,6 +65,14 @@ router.delete('/users/:id', requireSuperAdmin, removeUserAccount);
 
 router.get('/activities', requirePermission('overview:read'), userActivities);
 router.get('/jobs', requirePermission('jobs:read'), jobDiscoveryOverview);
+router.delete('/jobs/:id', requirePermission('jobs:manage'), removeAdminJob);
+router.post('/jobs/:id/revalidate', requirePermission('jobs:manage'), revalidateAdminJob);
+router.get('/companies', requirePermission('jobs:read'), companiesList);
+router.post('/companies', requirePermission('jobs:manage'), saveCompany);
+router.put('/companies/:id', requirePermission('jobs:manage'), saveCompany);
+router.delete('/companies/:id', requirePermission('jobs:manage'), removeCompany);
+router.post('/companies/:id/recheck', requirePermission('jobs:manage'), recheckCompany);
+router.get('/companies/:id/history', requirePermission('jobs:read'), companyHistory);
 
 router.get('/resumes', requirePermission('resumes:meta'), resumesOverview);
 router.post('/resumes/:id/inspect', requirePermission('resumes:inspect'), inspectResume);
@@ -81,6 +98,8 @@ router.get('/payments', requirePermission('payments:read'), paymentsOverview);
 router.get('/system-health', requirePermission('health:read'), systemHealth);
 router.get('/background-jobs', requirePermission('overview:read'), backgroundJobs);
 router.post('/background-jobs/tick', requirePermission('background:write'), runSchedulerTickNow);
+router.post('/background-jobs/:jobId/cancel', requirePermission('background:write'), cancelBackgroundDiscoveryAdmin);
+router.post('/background-jobs/:jobId/retry', requirePermission('background:write'), retryBackgroundDiscoveryAdmin);
 
 router.get('/notifications', requirePermission('overview:read'), notificationsOverview);
 router.post('/notifications/broadcast', requirePermission('notifications:write'), broadcastNotification);

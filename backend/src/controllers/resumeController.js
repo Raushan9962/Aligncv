@@ -16,6 +16,7 @@ import { checkUserQuota, recordUserActivity } from '../services/telemetryService
 import {
   analyzeJobDescription,
   detectResumeDetails,
+  evaluateAtsResume,
   parseResumeProfile,
   tailorProfile,
 } from '../services/tailorService.js';
@@ -339,6 +340,55 @@ export async function exportResumePdf(req, res, next) {
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`);
     res.send(buffer);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function atsCheckResume(req, res, next) {
+  try {
+    const jdText = String(req.body?.jdText || '').slice(0, MAX_TEXT_CHARS);
+    const title = String(req.body?.title || '').slice(0, 300);
+    let profile = null;
+    let rawText = String(req.body?.resumeText || '').slice(0, MAX_TEXT_CHARS);
+    let isScannedPdf = false;
+    let fileName = '';
+
+    if (req.file) {
+      if (!req.file.buffer || req.file.buffer.length === 0) {
+        res.status(422).json({ detail: 'Uploaded resume file is empty.' });
+        return;
+      }
+      fileName = req.file.originalname || 'resume';
+      rawText = await readResumeFile(fileName, req.file.buffer);
+      if (!rawText.trim() && fileName.toLowerCase().endsWith('.pdf')) {
+        isScannedPdf = true;
+      }
+    } else if (req.body?.resumeId) {
+      const record = findResumeByIdForUser(String(req.body.resumeId), req.user.id);
+      if (!record) {
+        res.status(404).json({ detail: 'Saved resume not found.' });
+        return;
+      }
+      profile = {
+        ...(record.profileSnapshot || {}),
+        ...(record.tailored || {}),
+        personal: { ...(record.profileSnapshot?.personal || {}), ...(record.tailored?.personal || {}) },
+      };
+    } else if (req.body?.profile && typeof req.body.profile === 'object' && !Array.isArray(req.body.profile)) {
+      profile = req.body.profile;
+    } else if (!rawText.trim()) {
+      res.status(422).json({ detail: 'Upload a resume file, select a profile/resume, or paste resume text.' });
+      return;
+    }
+
+    const report = evaluateAtsResume({ profile, rawText, jdText, title, isScannedPdf, fileName });
+    recordUserActivity(req.user.id, {
+      eventType: 'ats_resume_checked',
+      feature: 'ats_checker',
+      meta: { score: report.overallScore, hasJd: Boolean(jdText.trim()), fileName },
+    });
+    res.json({ report });
   } catch (error) {
     next(error);
   }

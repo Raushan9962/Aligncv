@@ -133,13 +133,46 @@ function mapJobRow(row) {
     isExpired: Boolean(row.is_expired),
     status: row.status,
     updatedAt: row.updated_at,
+    isHidden: Boolean(row.is_hidden),
+    reportedReason: row.reported_reason || '',
+    reportedAt: row.reported_at || null,
+    verifiedCompanyId: row.verified_company_id || '',
+    eligibilityStatus: row.eligibility_status || 'eligible',
+    eligibilityNotes: row.eligibility_notes || '',
+    lastVerifiedAt: row.last_verified_at || null,
+    activeStatus: row.active_status || 'verified',
+    minExperience: row.min_experience ?? null,
+    maxExperience: row.max_experience ?? null,
+    preferredSkills: JSON.parse(row.preferred_skills_json || '[]'),
+    applicationDeadline: row.application_deadline || '',
+    profileId: row.profile_id || '',
+    matchBreakdown: JSON.parse(row.match_breakdown_json || '{}'),
   };
 }
 
+export function canonicalizeJobUrl(rawUrl = '') {
+  try {
+    const u = new URL(String(rawUrl || '').trim());
+    const stripParams = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'ref', 'gh_src', 'lever-source', 'fbclid', 'gclid'];
+    for (const p of stripParams) u.searchParams.delete(p);
+    u.hash = '';
+    const s = u.toString();
+    return s.endsWith('/') && u.pathname.length > 1 ? s.slice(0, -1) : s;
+  } catch {
+    return String(rawUrl || '').trim();
+  }
+}
+
 export function upsertJobForUser(userId, job) {
-  const existing = getDb()
-    .prepare('SELECT * FROM jobs WHERE user_id = ? AND job_url = ? LIMIT 1')
-    .get(userId, job.jobUrl);
+  const canonicalUrl = canonicalizeJobUrl(job.jobUrl);
+  let existing = getDb()
+    .prepare('SELECT * FROM jobs WHERE user_id = ? AND (job_url = ? OR job_url = ?) LIMIT 1')
+    .get(userId, job.jobUrl, canonicalUrl);
+  if (!existing && job.company && job.externalId) {
+    existing = getDb()
+      .prepare('SELECT * FROM jobs WHERE user_id = ? AND LOWER(company) = ? AND external_id = ? LIMIT 1')
+      .get(userId, String(job.company).toLowerCase(), String(job.externalId));
+  }
   const id = existing?.id || job.id || crypto.randomUUID();
   const now = utcNow();
   const discoveredAt = existing?.discovered_at || job.discoveredAt || now;
@@ -156,6 +189,12 @@ export function upsertJobForUser(userId, job) {
   const missingSkillsJson = Array.isArray(job.missingSkills)
     ? JSON.stringify(job.missingSkills)
     : existing?.missing_skills_json || '[]';
+  const preferredSkillsJson = Array.isArray(job.preferredSkills)
+    ? JSON.stringify(job.preferredSkills)
+    : existing?.preferred_skills_json || '[]';
+  const matchBreakdownJson = job.matchBreakdown && typeof job.matchBreakdown === 'object'
+    ? JSON.stringify(job.matchBreakdown)
+    : existing?.match_breakdown_json || '{}';
   const jdTextVal = String(job.jdText || '').trim()
     ? String(job.jdText).slice(0, 50000)
     : existing?.jd_text || '';
@@ -175,8 +214,11 @@ export function upsertJobForUser(userId, job) {
         match_explanation, unknown_fields_json, published_at, discovered_at, is_expired, status, updated_at,
         company_website, industry, careers_url, work_mode, cover_letter, saved, applied_at,
         recipient_email, recipient_phone, recruiter_name, contact_type, contact_source_url,
-        discovery_status, relevance_score, missing_skills_json, contact_form_url, outreach_id, resume_id
-      ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        discovery_status, relevance_score, missing_skills_json, contact_form_url, outreach_id, resume_id,
+        is_hidden, reported_reason, reported_at, verified_company_id, eligibility_status, eligibility_notes,
+        last_verified_at, active_status, min_experience, max_experience, preferred_skills_json,
+        application_deadline, profile_id, match_breakdown_json
+      ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         source = excluded.source,
         external_id = excluded.external_id,
@@ -213,14 +255,28 @@ export function upsertJobForUser(userId, job) {
         missing_skills_json = excluded.missing_skills_json,
         contact_form_url = excluded.contact_form_url,
         outreach_id = excluded.outreach_id,
-        resume_id = excluded.resume_id`,
+        resume_id = excluded.resume_id,
+        is_hidden = excluded.is_hidden,
+        reported_reason = excluded.reported_reason,
+        reported_at = excluded.reported_at,
+        verified_company_id = excluded.verified_company_id,
+        eligibility_status = excluded.eligibility_status,
+        eligibility_notes = excluded.eligibility_notes,
+        last_verified_at = excluded.last_verified_at,
+        active_status = excluded.active_status,
+        min_experience = excluded.min_experience,
+        max_experience = excluded.max_experience,
+        preferred_skills_json = excluded.preferred_skills_json,
+        application_deadline = excluded.application_deadline,
+        profile_id = excluded.profile_id,
+        match_breakdown_json = excluded.match_breakdown_json`,
     )
     .run(
       id,
       userId,
       String(job.source || existing?.source || 'Web'),
       String(job.externalId || existing?.external_id || ''),
-      String(job.jobUrl || existing?.job_url || ''),
+      String(canonicalUrl || job.jobUrl || existing?.job_url || ''),
       String(job.applicationUrl || job.jobUrl || existing?.application_url || ''),
       String(job.title || existing?.title || ''),
       String(job.company || existing?.company || ''),
@@ -256,6 +312,20 @@ export function upsertJobForUser(userId, job) {
       String(job.contactFormUrl ?? existing?.contact_form_url ?? ''),
       String(job.outreachId ?? existing?.outreach_id ?? ''),
       String(job.resumeId ?? existing?.resume_id ?? ''),
+      job.isHidden !== undefined ? (job.isHidden ? 1 : 0) : existing?.is_hidden || 0,
+      String(job.reportedReason ?? existing?.reported_reason ?? ''),
+      job.reportedAt !== undefined ? job.reportedAt : existing?.reported_at || null,
+      String(job.verifiedCompanyId ?? existing?.verified_company_id ?? ''),
+      String(job.eligibilityStatus ?? existing?.eligibility_status ?? 'eligible'),
+      String(job.eligibilityNotes ?? existing?.eligibility_notes ?? ''),
+      job.lastVerifiedAt !== undefined ? job.lastVerifiedAt : existing?.last_verified_at || now,
+      String(job.activeStatus ?? existing?.active_status ?? 'verified'),
+      job.minExperience !== undefined ? job.minExperience : existing?.min_experience ?? null,
+      job.maxExperience !== undefined ? job.maxExperience : existing?.max_experience ?? null,
+      preferredSkillsJson,
+      String(job.applicationDeadline ?? existing?.application_deadline ?? ''),
+      String(job.profileId ?? existing?.profile_id ?? ''),
+      matchBreakdownJson,
     );
 
   return mapJobRow(getDb().prepare('SELECT * FROM jobs WHERE id = ?').get(id));
@@ -302,10 +372,12 @@ export function listJobsForUser(userId, filters = {}) {
   const minScore = Number(filters.minScore ?? 0);
   const savedOnly = Boolean(filters.savedOnly);
   const hideExpired = Boolean(filters.hideExpired);
+  const includeHidden = Boolean(filters.includeHidden);
   const maxAgeDays = Number(filters.postedWithinDays || 0);
   const cutoffMs = maxAgeDays > 0 ? Date.now() - maxAgeDays * 24 * 60 * 60 * 1000 : 0;
 
   return rows.filter((item) => {
+    if (!includeHidden && item.isHidden) return false;
     if (hideExpired && item.isExpired) return false;
     if (savedOnly && !item.saved) return false;
     if (minScore > 0 && Number(item.matchScore || 0) < minScore) return false;
@@ -343,13 +415,20 @@ export function listJobsForUser(userId, filters = {}) {
 
 export function listJobsPaginatedForUser(userId, filters = {}) {
   const allMatched = listJobsForUser(userId, filters);
-  const allForStats = getDb().prepare('SELECT saved, status, recipient_email, match_score FROM jobs WHERE user_id = ?').all(userId);
+  const db = getDb();
+  const allForStats = db.prepare('SELECT saved, status, recipient_email, match_score, is_expired, discovered_at FROM jobs WHERE user_id = ?').all(userId);
+  const today = utcNow().slice(0, 10);
+  const compTotals = db.prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN verification_status = 'verified' AND is_blocked = 0 THEN 1 ELSE 0 END) AS verified, SUM(CASE WHEN career_page_url != '' THEN 1 ELSE 0 END) AS careerPages FROM verified_companies").get();
+  const schedRow = db.prepare('SELECT last_run_at, next_run_at FROM discovery_schedules WHERE user_id = ?').get(userId);
+  const lastHist = db.prepare('SELECT created_at FROM search_history WHERE user_id = ? ORDER BY created_at DESC LIMIT 1').get(userId);
   const limit = Math.max(1, Math.min(100, Number(filters.limit || 20)));
   const total = allMatched.length;
   const totalPages = Math.max(1, Math.ceil(total / limit));
   const page = Math.max(1, Math.min(totalPages, Number(filters.page || 1)));
   const start = (page - 1) * limit;
   const jobs = allMatched.slice(start, start + limit);
+  const scores = allForStats.map((r) => Number(r.match_score || 0)).filter((n) => n > 0);
+  const avgMatchScore = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : 0;
 
   return {
     jobs,
@@ -359,20 +438,46 @@ export function listJobsPaginatedForUser(userId, filters = {}) {
     totalPages,
     stats: {
       totalAll: allForStats.length,
+      newToday: allForStats.filter((r) => String(r.discovered_at || '').startsWith(today)).length,
       saved: allForStats.filter((r) => r.saved).length,
-      applied: allForStats.filter((r) => r.status === 'applied').length,
+      applied: allForStats.filter((r) => ['applied', 'under_review', 'shortlisted', 'interview_scheduled', 'interview_completed', 'offer_received'].includes(r.status)).length,
+      expired: allForStats.filter((r) => r.is_expired).length,
       withContact: allForStats.filter((r) => Boolean(r.recipient_email)).length,
       highMatch: allForStats.filter((r) => Number(r.match_score || 0) >= 70).length,
+      avgMatchScore,
+      totalCompanies: Number(compTotals?.total || 0),
+      verifiedCompanies: Number(compTotals?.verified || 0),
+      verifiedCareerPages: Number(compTotals?.careerPages || 0),
+      lastSearchAt: lastHist?.created_at || schedRow?.last_run_at || null,
+      nextScheduledAt: schedRow?.next_run_at || null,
     },
   };
 }
 
 export function markJobExpiredForUser(id, userId, isExpired = true) {
   const res = getDb()
-    .prepare('UPDATE jobs SET is_expired = ?, updated_at = ? WHERE id = ? AND user_id = ?')
-    .run(isExpired ? 1 : 0, utcNow(), id, userId);
+    .prepare('UPDATE jobs SET is_expired = ?, active_status = ?, updated_at = ? WHERE id = ? AND user_id = ?')
+    .run(isExpired ? 1 : 0, isExpired ? 'expired' : 'verified', utcNow(), id, userId);
   if (res.changes === 0) return null;
   return mapJobRow(getDb().prepare('SELECT * FROM jobs WHERE id = ?').get(id));
+}
+
+export function hideJobForUser(id, userId, isHidden = true) {
+  const res = getDb()
+    .prepare('UPDATE jobs SET is_hidden = ?, updated_at = ? WHERE id = ? AND user_id = ?')
+    .run(isHidden ? 1 : 0, utcNow(), id, userId);
+  if (res.changes === 0) return null;
+  return mapJobRow(getDb().prepare('SELECT * FROM jobs WHERE id = ?').get(id));
+}
+
+export function reportJobForUser(id, userId, reason = '') {
+  const existing = getJobByIdForUser(id, userId);
+  if (!existing) return null;
+  const now = utcNow();
+  getDb()
+    .prepare('UPDATE jobs SET reported_reason = ?, reported_at = ?, is_hidden = 1, updated_at = ? WHERE id = ? AND user_id = ?')
+    .run(String(reason || 'Incorrect or expired listing').slice(0, 400), now, now, id, userId);
+  return getJobByIdForUser(id, userId);
 }
 
 export function deleteJobForUser(id, userId) {

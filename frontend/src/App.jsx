@@ -7,6 +7,7 @@ import WizardStepper from './components/resume/WizardStepper.jsx';
 import { DEMO_PROFILE, SAMPLE_JD, STORAGE_KEY } from './constants/demoProfile.js';
 import AuthPage from './pages/AuthPage.jsx';
 import AgentPage from './pages/AgentPage.jsx';
+import AtsCheckerPage from './pages/AtsCheckerPage.jsx';
 import CareerLinksPage from './pages/CareerLinksPage.jsx';
 import DiscoveryPage from './pages/DiscoveryPage.jsx';
 import HistoryPage from './pages/HistoryPage.jsx';
@@ -161,6 +162,8 @@ export default function App() {
           setPage('outreach');
         } else if (requestedPage === 'agent') {
           setPage('agent');
+        } else if (requestedPage === 'ats-checker') {
+          setPage('ats-checker');
         }
       } else {
         const initialProfile = createBlankProfile(user);
@@ -300,7 +303,7 @@ export default function App() {
     const onPopState = (event) => {
       const params = new URLSearchParams(window.location.search);
       const fromUrl = params.get('page');
-      const allowed = new Set(['overview', 'discovery', 'career-links', 'agent', 'outreach', 'resumes', 'profile', 'create']);
+      const allowed = new Set(['overview', 'discovery', 'career-links', 'agent', 'outreach', 'resumes', 'ats-checker', 'profile', 'create']);
       const target = allowed.has(event.state?.page) ? event.state.page : allowed.has(fromUrl) ? fromUrl : 'overview';
       setPage(target);
       setMobileOpen(false);
@@ -862,6 +865,8 @@ export default function App() {
             ? 'Outreach Hub'
             : page === 'resumes'
               ? 'My resumes'
+              : page === 'ats-checker'
+                ? 'ATS Resume Check'
               : page === 'profile'
                 ? 'Master profile'
                 : 'Create resume';
@@ -1014,6 +1019,10 @@ export default function App() {
               backendStatus={backendStatus}
               currentUser={currentUser}
               onUserUpdated={(user) => setCurrentUser(user)}
+              onProfileSwitched={(nextProfile) => {
+                setProfile(nextProfile);
+                setProfileIsDemo(false);
+              }}
               onAccountDeleted={() => {
                 setAuthToken('');
                 setCurrentUser(null);
@@ -1051,6 +1060,24 @@ export default function App() {
               onDownload={exportSaved}
               onDelete={removeResume}
               onCreate={() => startNew()}
+              notify={notify}
+            />
+          )}
+
+          {page === 'ats-checker' && (
+            <AtsCheckerPage
+              profile={profile}
+              history={history}
+              backendStatus={backendStatus}
+              onStartTailoring={({ title: nextTitle, jdText: nextJd }) => {
+                setDraft({
+                  ...newDraft(),
+                  title: nextTitle || '',
+                  jdText: nextJd || '',
+                });
+                setStep(2);
+                navigate('create');
+              }}
               notify={notify}
             />
           )}

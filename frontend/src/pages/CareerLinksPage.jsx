@@ -19,7 +19,7 @@ import { api } from '../services/api.js';
 const QUICK_LOCATIONS = ['Noida', 'Bengaluru', 'Pune', 'Delhi NCR', 'Mumbai', 'Hyderabad', 'Chennai', 'Remote'];
 const PORTAL_SOURCES = new Set(['Remotive', 'Arbeitnow', 'LinkedIn', 'Naukri', 'Indeed', 'Glassdoor', 'Foundit']);
 const AGGREGATOR_HOST_RE =
-  /(^|\.)(linkedin\.com|indeed\.|naukri\.com|glassdoor\.|ziprecruiter\.com|monster\.|wellfound\.com|foundit\.in|ambitionbox\.com|internshala\.com|instahyre\.com|hirist\.|cutshort\.io|acciojob\.com|shine\.com|timesjobs\.com|apna\.co|freshersworld\.com|metaintro\.com|wearedistributed\.org|weekday\.works|turing\.com|mployee\.me|mycareernet\.co|swe\.org|remotive\.com|arbeitnow\.com|remoteok\.com|weworkremotely\.com|himalayas\.app|privateequityinternational\.com|mail\.google\.com|accounts\.google\.com|drive\.google\.com|myworkdayjobs\.com|smartrecruiters\.com|greenhouse\.io|lever\.co|ashbyhq\.com|icims\.com|taleo\.net|bamboohr\.com|jobvite\.com)/i;
+  /(^|\.)(linkedin\.com|indeed\.|naukri\.com|glassdoor\.|ziprecruiter\.com|monster\.|wellfound\.com|foundit\.in|ambitionbox\.com|internshala\.com|instahyre\.com|hirist\.|cutshort\.io|acciojob\.com|shine\.com|timesjobs\.com|apna\.co|freshersworld\.com|metaintro\.com|wearedistributed\.org|weekday\.works|turing\.com|mployee\.me|mycareernet\.co|swe\.org|efinancialcareers\.com|careercreed\.com|remotive\.com|arbeitnow\.com|remoteok\.com|weworkremotely\.com|himalayas\.app|privateequityinternational\.com|mail\.google\.com|accounts\.google\.com|drive\.google\.com|myworkdayjobs\.com|smartrecruiters\.com|greenhouse\.io|lever\.co|ashbyhq\.com|icims\.com|taleo\.net|bamboohr\.com|jobvite\.com)/i;
 
 function isRealCompanyCareerJob(job) {
   if (PORTAL_SOURCES.has(job.source)) return false;

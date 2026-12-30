@@ -122,14 +122,33 @@ export function extractJdFacts(jdText = '') {
   const expMatch = text.match(/\b(\d+\s*(?:-|to|–)?\s*\d*\+?\s*years?(?:\s+of\s+experience)?)/i);
   const salaryMatch = text.match(/(?:[$₹€£]\s?\d[\d,]*(?:\s*[kKlL]|(?:\s*-\s*[$₹€£]?\s?\d[\d,]*\s*[kKlL]?))?|\b\d+(?:\.\d+)?\s*(?:-|to)?\s*\d*(?:\.\d+)?\s*(?:lpa|lakhs?|ctc)\b)/i);
   const remoteMatch = text.match(/\b(remote|hybrid|on-site|onsite|work from home)\b/i);
+  const deadlineMatch = text.match(/(?:apply\s+before|application\s+deadline|last\s+date|closing\s+date)\s*[:\-]?\s*([A-Za-z0-9,\-\/\s]{4,32})/i);
+  let minExperience = null;
+  let maxExperience = null;
+  if (expMatch) {
+    const nums = expMatch[1].match(/\d+/g)?.map(Number) || [];
+    if (nums.length >= 1) minExperience = nums[0];
+    if (nums.length >= 2) maxExperience = nums[1];
+  } else if (/\bfresher\b|\bentry[- ]?level\b/i.test(text)) {
+    minExperience = 0;
+    maxExperience = 1;
+  }
+  const preferredSection = text.match(/(?:preferred|nice\s+to\s+have|good\s+to\s+have|bonus\s+skills?)[\s:]+([^\n]{0,400})/i);
+  const preferredSkills = preferredSection
+    ? KEYWORD_BANK.filter((k) => k.aliases.some((a) => containsAlias(preferredSection[1], a))).map((k) => k.label)
+    : [];
   const unknownFields = [];
-  if (!expMatch) unknownFields.push('experience_requirement');
+  if (!expMatch && minExperience === null) unknownFields.push('experience_requirement');
   if (!salaryMatch) unknownFields.push('salary');
   if (!remoteMatch) unknownFields.push('work_mode');
   return {
-    experienceRequirement: expMatch ? expMatch[1].trim() : '',
+    experienceRequirement: expMatch ? expMatch[1].trim() : minExperience === 0 ? '0-1 years (Fresher)' : '',
+    minExperience,
+    maxExperience,
     salary: salaryMatch ? salaryMatch[0].trim() : '',
     workMode: remoteMatch ? remoteMatch[1].trim() : '',
+    applicationDeadline: deadlineMatch ? deadlineMatch[1].trim() : '',
+    preferredSkills,
     unknownFields,
   };
 }
@@ -162,9 +181,22 @@ export function analyzeJobDescription(profile = {}, rawJdText = '', opts = {}) {
   const roleHits = roleWords.filter((w) => jdTitleSample.includes(w)).length;
   const roleRatio = roleWords.length ? roleHits / roleWords.length : skillRatio;
 
-  const prefLoc = normalize(profile?.personal?.preferredLocations || profile?.personal?.location || '');
-  const prefMode = normalize(profile?.personal?.workMode || '');
-  const jdLower = normalize(jdText);
+  const prefLoc = normalize(
+    (Array.isArray(opts.preferredLocations) && opts.preferredLocations.length
+      ? opts.preferredLocations.join(',')
+      : '') ||
+      profile?.personal?.preferredLocations ||
+      profile?.personal?.location ||
+      '',
+  );
+  const prefMode = normalize(
+    (Array.isArray(opts.preferredWorkModes) && opts.preferredWorkModes.length
+      ? opts.preferredWorkModes[0]
+      : '') ||
+      profile?.personal?.workMode ||
+      '',
+  );
+  const jdLower = normalize(`${opts.location || ''} ${opts.workMode || ''} ${jdText}`);
   const detectedWorkMode = /\bhybrid\b/.test(jdLower)
     ? 'hybrid'
     : /\bremote\b|\bwork from home\b|\bwfh\b/.test(jdLower)
@@ -179,8 +211,7 @@ export function analyzeJobDescription(profile = {}, rawJdText = '', opts = {}) {
   const locRatio = locHit ? 1 : 0;
 
   const facts = extractJdFacts(jdText);
-  const expMatch = String(facts.experienceRequirement || '').match(/(\d+)/);
-  const reqYears = expMatch ? Number(expMatch[1]) : null;
+  const reqYears = facts.minExperience;
   const userYearsRaw = String(profile?.personal?.totalExperience || profile?.personal?.relevantExperience || '').match(/(\d+)/);
   const userYears = userYearsRaw ? Number(userYearsRaw[1]) : Array.isArray(profile?.experience) ? profile.experience.length : 0;
   const experienceScore =
@@ -190,18 +221,57 @@ export function analyzeJobDescription(profile = {}, rawJdText = '', opts = {}) {
   const jdMentionsEdu = /\bbachelor|b\.tech|b\.e\b|master|mca|bca|degree|computer science\b/i.test(jdText);
   const educationScore = !jdMentionsEdu ? null : eduText.length >= 3 ? 100 : 30;
   const workModeScore = !detectedWorkMode || !prefMode ? null : detectedWorkMode === prefMode ? 100 : 40;
+  const preferredJobTypes = Array.isArray(opts.preferredJobTypes) ? opts.preferredJobTypes.map((t) => normalize(t)) : [];
+  const jobTypeNorm = normalize(opts.jobType || '');
+  const jobTypeScore =
+    !preferredJobTypes.length || !jobTypeNorm
+      ? null
+      : preferredJobTypes.some((t) => jobTypeNorm.includes(t) || t.includes(jobTypeNorm))
+        ? 100
+        : 35;
 
-  const weights = opts.weights || { skills: 70, role: 20, location: 10 };
-  const wSum = (Number(weights.skills) || 70) + (Number(weights.role) || 20) + (Number(weights.location) || 10) || 100;
-  const weightedScore = keywords.length
-    ? Math.round(
+  const useMasterWeights = Boolean(
+    opts.useMasterWeights || (opts.weights && (opts.weights.experience !== undefined || opts.weights.jobTypeMode !== undefined)),
+  );
+  const weights = useMasterWeights
+    ? {
+        skills: Number(opts.weights?.skills ?? 35),
+        experience: Number(opts.weights?.experience ?? 25),
+        role: Number(opts.weights?.role ?? 20),
+        location: Number(opts.weights?.location ?? 10),
+        jobTypeMode: Number(opts.weights?.jobTypeMode ?? 10),
+      }
+    : opts.weights || { skills: 70, role: 20, location: 10 };
+
+  let weightedScore = 0;
+  if (keywords.length) {
+    if (useMasterWeights) {
+      const expRatio = experienceScore === null ? 0.65 : experienceScore / 100;
+      const modeVal = workModeScore === null && jobTypeScore === null
+        ? 70
+        : Math.round(((workModeScore ?? 70) + (jobTypeScore ?? 70)) / 2);
+      const modeRatio = modeVal / 100;
+      const wSum = (weights.skills + weights.experience + weights.role + weights.location + weights.jobTypeMode) || 100;
+      weightedScore = Math.round(
+        ((skillRatio * weights.skills +
+          expRatio * weights.experience +
+          roleRatio * weights.role +
+          locRatio * weights.location +
+          modeRatio * weights.jobTypeMode) /
+          wSum) *
+          100,
+      );
+    } else {
+      const wSum = (Number(weights.skills) || 70) + (Number(weights.role) || 20) + (Number(weights.location) || 10) || 100;
+      weightedScore = Math.round(
         ((skillRatio * (Number(weights.skills) || 70) +
           roleRatio * (Number(weights.role) || 20) +
           locRatio * (Number(weights.location) || 10)) /
           wSum) *
           100,
-      )
-    : 0;
+      );
+    }
+  }
   const score = Math.max(0, Math.min(100, matched.length === 0 ? 0 : weightedScore));
   const recommendation = score >= 70 ? 'apply' : score >= 35 ? 'review' : 'skip';
   const extraParts = [
@@ -215,6 +285,12 @@ export function analyzeJobDescription(profile = {}, rawJdText = '', opts = {}) {
     ? `${matched.length}/${keywords.length} skills matched (${Math.round(skillRatio * 100)}% skill overlap; role ${Math.round(roleRatio * 100)}%; location/mode ${locRatio * 100}%${extraParts ? `; ${extraParts}` : ''}). Missing: ${missing.slice(0, 5).map((m) => m.label).join(', ') || 'none'}.`
     : 'No recognized skill keywords found in the job description.';
 
+  const experienceCompatibility =
+    experienceScore === null ? 'Not specified' : experienceScore >= 85 ? 'Compatible' : experienceScore >= 50 ? 'Partial' : 'Under-qualified';
+  const locationCompatibility =
+    locHit ? (jdLower.includes('remote') && !prefLoc ? 'Remote / Flexible' : 'Compatible') : prefLoc ? 'Mismatch' : 'Not specified';
+  const roleCompatibility = roleRatio >= 0.7 ? 'High' : roleRatio >= 0.35 ? 'Partial' : 'Low';
+
   return {
     keywords,
     matched,
@@ -226,11 +302,23 @@ export function analyzeJobDescription(profile = {}, rawJdText = '', opts = {}) {
     experienceScore,
     educationScore,
     workModeScore,
+    jobTypeScore,
     detectedWorkMode,
     recommendation,
     explanation,
     facts,
     unknownFields: facts.unknownFields,
+    experienceCompatibility,
+    locationCompatibility,
+    roleCompatibility,
+    breakdown: {
+      skills: Math.round(skillRatio * 100),
+      experience: experienceScore,
+      role: Math.round(roleRatio * 100),
+      location: locRatio * 100,
+      jobTypeMode: workModeScore ?? jobTypeScore ?? null,
+      weightsUsed: weights,
+    },
     injectionAttemptDetected: sanitized.flaggedInjection,
   };
 }
@@ -1008,4 +1096,216 @@ export function buildCoverLetter({
   );
 
   return paragraphs.filter((line, idx, arr) => !(line === '' && arr[idx - 1] === '')).join('\n');
+}
+
+export function evaluateAtsResume({
+  profile = null,
+  rawText = '',
+  jdText = '',
+  title = '',
+  isScannedPdf = false,
+  fileName = '',
+} = {}) {
+  const sourceText = String(rawText || '').trim();
+  const effectiveProfile = profile && typeof profile === 'object' ? profile : parseResumeProfile(sourceText);
+  const personal = effectiveProfile.personal || {};
+  const experience = Array.isArray(effectiveProfile.experience) ? effectiveProfile.experience : [];
+  const education = Array.isArray(effectiveProfile.education) ? effectiveProfile.education : [];
+  const projects = Array.isArray(effectiveProfile.projects) ? effectiveProfile.projects : [];
+  const skills = Array.isArray(effectiveProfile.skills) ? effectiveProfile.skills.filter(Boolean) : [];
+  const summaryText = String(effectiveProfile.summary || '').trim();
+
+  const synthesizedText =
+    sourceText ||
+    [
+      personal.name,
+      personal.role,
+      personal.email,
+      personal.phone,
+      personal.location,
+      personal.linkedin,
+      personal.github,
+      summaryText,
+      skills.join(', '),
+      ...experience.map((e) => [e.role, e.company, e.dates, ...(e.bullets || [])].join(' ')),
+      ...projects.map((p) => `${p.name || ''} ${p.description || ''}`),
+      ...education.map((ed) => `${ed.degree || ''} ${ed.field || ''} ${ed.institution || ed.school || ''}`),
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+  const words = synthesizedText.split(/\s+/).filter(Boolean);
+  const wordCount = words.length;
+
+  const hasName = Boolean(String(personal.name || '').trim());
+  const hasEmail = Boolean(String(personal.email || '').trim()) || /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(synthesizedText);
+  const hasPhone = Boolean(String(personal.phone || '').trim()) || /(?:\+?\d[\d\s\-().]{7,}\d)/.test(synthesizedText);
+  const hasOnlineProfile = Boolean(personal.linkedin || personal.github || personal.portfolio) || /\b(?:linkedin\.com|github\.com)\b/i.test(synthesizedText);
+
+  const hasSummary = summaryText.length >= 40;
+  const hasExperience = experience.some((e) => String(e.role || e.company || '').trim() || (e.bullets || []).length > 0);
+  const bulletCount = experience.reduce((sum, e) => sum + (Array.isArray(e.bullets) ? e.bullets.filter((b) => String(b).trim().length >= 8).length : 0), 0);
+  const hasEducation = education.some((e) => String(e.degree || e.institution || e.school || '').trim());
+  const hasProjects = projects.some((p) => String(p.name || p.description || '').trim());
+
+  const actionVerbs = ['built', 'developed', 'designed', 'engineered', 'implemented', 'led', 'optimized', 'automated', 'created', 'deployed', 'reduced', 'improved', 'launched', 'scaled', 'architected', 'managed'];
+  const lowerAll = synthesizedText.toLowerCase();
+  const actionVerbHits = actionVerbs.filter((v) => new RegExp(`\\b${v}\\b`, 'i').test(lowerAll)).length;
+  const metricMatches = synthesizedText.match(/\b\d+(?:\.\d+)?%|\b\d+\s*(?:x|ms|s|hrs?|hours?|days?|users?|requests?|lpa|k|m)\b|[$₹€]\s*\d+/gi) || [];
+
+  const textExtractable = !isScannedPdf && wordCount >= 15;
+  const excessiveSymbols = (synthesizedText.match(/[★☆◆●■□▪▫►✓✔✗✘│┃┌┐└┘]/g) || []).length > 8;
+  const goodLength = wordCount >= 220 && wordCount <= 1150;
+
+  // Compute transparent 0-100 category scores
+  const contactScore = Math.round(
+    (hasName ? 30 : 0) + (hasEmail ? 30 : 0) + (hasPhone ? 25 : 0) + (hasOnlineProfile ? 15 : 0),
+  );
+  const structureScore = Math.round(
+    (hasSummary ? 20 : 0) +
+      (hasExperience ? 30 : 0) +
+      (skills.length >= 4 ? 25 : skills.length > 0 ? 12 : 0) +
+      (hasEducation ? 15 : 0) +
+      (hasProjects ? 10 : 0),
+  );
+  const contentScore = Math.round(
+    (bulletCount >= 4 ? 30 : bulletCount >= 2 ? 20 : bulletCount >= 1 ? 10 : 0) +
+      (actionVerbHits >= 4 ? 25 : actionVerbHits >= 2 ? 15 : actionVerbHits >= 1 ? 8 : 0) +
+      (metricMatches.length >= 3 ? 25 : metricMatches.length >= 1 ? 15 : 0) +
+      (goodLength ? 20 : wordCount >= 100 ? 10 : 0),
+  );
+  const formattingScore = !textExtractable ? 0 : Math.max(0, 100 - (excessiveSymbols ? 25 : 0) - (wordCount < 120 ? 25 : 0));
+
+  const cleanJd = String(jdText || '').trim();
+  const jdAnalysis = cleanJd.length >= 15 ? analyzeJobDescription(effectiveProfile, cleanJd, { title }) : null;
+  const keywordScore = jdAnalysis ? Number(jdAnalysis.score || 0) : null;
+
+  const overallScore = !textExtractable
+    ? 10
+    : keywordScore !== null
+      ? Math.round(
+          contactScore * 0.15 +
+            structureScore * 0.2 +
+            contentScore * 0.25 +
+            formattingScore * 0.15 +
+            keywordScore * 0.25,
+        )
+      : Math.round(
+          contactScore * 0.2 +
+            structureScore * 0.3 +
+            contentScore * 0.3 +
+            formattingScore * 0.2,
+        );
+
+  const clampedScore = Math.max(0, Math.min(100, overallScore));
+  const grade =
+    !textExtractable
+      ? 'Unreadable PDF'
+      : clampedScore >= 85
+        ? 'Excellent'
+        : clampedScore >= 70
+          ? 'Good'
+          : clampedScore >= 50
+            ? 'Needs Improvement'
+            : 'Weak';
+
+  const checks = [
+    {
+      key: 'text_extractable',
+      label: 'ATS Text Extractability',
+      status: textExtractable ? 'pass' : 'fail',
+      impact: 'high',
+      detail: isScannedPdf
+        ? 'No selectable text found (image/scanned PDF). ATS parsers cannot read scanned image resumes.'
+        : textExtractable
+          ? `Extracted ${wordCount} readable words${fileName ? ` from ${fileName}` : ''}.`
+          : 'Too little readable text detected.',
+    },
+    {
+      key: 'contact_info',
+      label: 'Contact Details (Name, Email & Phone)',
+      status: hasName && hasEmail && hasPhone ? 'pass' : hasEmail || hasPhone ? 'warn' : 'fail',
+      impact: 'high',
+      detail:
+        hasName && hasEmail && hasPhone
+          ? 'Name, email, and phone number detected.'
+          : `Missing: ${[!hasName && 'Name', !hasEmail && 'Email', !hasPhone && 'Phone'].filter(Boolean).join(', ')}.`,
+    },
+    {
+      key: 'online_links',
+      label: 'LinkedIn / GitHub / Portfolio Link',
+      status: hasOnlineProfile ? 'pass' : 'warn',
+      impact: 'low',
+      detail: hasOnlineProfile ? 'Professional profile link included.' : 'Add a clickable LinkedIn or GitHub URL.',
+    },
+    {
+      key: 'sections',
+      label: 'Core Resume Sections (Summary, Experience, Skills, Education)',
+      status: hasSummary && hasExperience && skills.length >= 3 && hasEducation ? 'pass' : hasExperience || skills.length > 0 ? 'warn' : 'fail',
+      impact: 'high',
+      detail: `Summary: ${hasSummary ? 'Yes' : 'Short/Missing'} · Experience: ${hasExperience ? 'Yes' : 'Missing'} · Skills: ${skills.length} · Education: ${hasEducation ? 'Yes' : 'Missing'}.`,
+    },
+    {
+      key: 'quantified_impact',
+      label: 'Action Verbs & Quantified Metrics',
+      status: metricMatches.length >= 2 && actionVerbHits >= 3 ? 'pass' : metricMatches.length >= 1 || actionVerbHits >= 1 ? 'warn' : 'fail',
+      impact: 'medium',
+      detail: `${actionVerbHits} strong action verb(s) and ${metricMatches.length} measurable number/metric(s) found.`,
+    },
+    {
+      key: 'length_format',
+      label: 'Word Count & Clean Formatting',
+      status: goodLength && !excessiveSymbols ? 'pass' : wordCount < 150 || excessiveSymbols ? 'fail' : 'warn',
+      impact: 'medium',
+      detail: excessiveSymbols
+        ? 'Contains special decorative symbols/box characters that can confuse older ATS parsers.'
+        : goodLength
+          ? `Optimal length (${wordCount} words) for 1–2 page ATS parsing.`
+          : `Current length is ${wordCount} words (recommended 250–1,000 words).`,
+    },
+  ];
+
+  if (jdAnalysis) {
+    checks.push({
+      key: 'jd_keywords',
+      label: 'Job Description Keyword Match',
+      status: jdAnalysis.score >= 70 ? 'pass' : jdAnalysis.score >= 40 ? 'warn' : 'fail',
+      impact: 'high',
+      detail: `${jdAnalysis.matched.length}/${jdAnalysis.keywords.length} JD keywords matched (${jdAnalysis.score}% fit).`,
+    });
+  }
+
+  const improvements = checks
+    .filter((c) => c.status !== 'pass')
+    .sort((a, b) => (a.status === 'fail' ? -1 : 1) - (b.status === 'fail' ? -1 : 1))
+    .map((c) => ({ priority: c.status === 'fail' ? 'high' : 'medium', title: c.label, advice: c.detail }));
+
+  return {
+    overallScore: clampedScore,
+    grade,
+    atsReady: textExtractable && clampedScore >= 70 && hasEmail,
+    wordCount,
+    isScannedPdf: Boolean(isScannedPdf),
+    categoryScores: {
+      contactInfo: contactScore,
+      sectionStructure: structureScore,
+      contentQuality: contentScore,
+      formattingSafety: formattingScore,
+      keywordMatch: keywordScore,
+    },
+    checks,
+    improvements,
+    extractedSkills: skills.slice(0, 30),
+    matchedKeywords: jdAnalysis ? jdAnalysis.matched.map((m) => m.label) : [],
+    missingKeywords: jdAnalysis ? jdAnalysis.missing.map((m) => m.label) : [],
+    jdAnalysis,
+    detectedProfile: {
+      name: personal.name || '',
+      role: personal.role || '',
+      email: personal.email || '',
+      phone: personal.phone || '',
+      linkedin: personal.linkedin || '',
+      github: personal.github || '',
+    },
+  };
 }

@@ -3,7 +3,11 @@ import {
   assignAdminRoleAdmin,
   broadcastNotificationAdmin,
   buildCsvExport,
+  cancelDiscoveryJobAdmin,
+  deleteAdminJobById,
   deleteUserAdmin,
+  getAdminDiscoveryJobRow,
+  getAdminJobById,
   getAdminOverview,
   getApiUsageAdmin,
   getBackgroundJobsAdmin,
@@ -20,6 +24,7 @@ import {
   listAdminsAdmin,
   listAgentRunsAdmin,
   listBroadcastHistoryAdmin,
+  listCompaniesAdmin,
   listNotificationTemplatesAdmin,
   listPlansAdmin,
   listProvidersAdmin,
@@ -27,6 +32,7 @@ import {
   listUserActivitiesAdmin,
   listUsersAdmin,
   sendAdminNotificationToUser,
+  updateAdminJobVerification,
   updatePlatformSettingsAdmin,
   updateProviderConfigAdmin,
   updateUserStatusAdmin,
@@ -34,7 +40,23 @@ import {
   upsertNotificationTemplateAdmin,
   upsertPlanAdmin,
 } from '../models/adminModel.js';
-import { runDueDiscoverySchedulesTick } from '../services/discoveryService.js';
+import {
+  deleteVerifiedCompany,
+  getCompanyById,
+  listVerificationHistoryForCompany,
+  recordVerificationCheck,
+  upsertVerifiedCompany,
+} from '../models/verifiedCompanyModel.js';
+import {
+  getProfileByUserId,
+  getProfileItemById,
+} from '../models/profileModel.js';
+import {
+  isSafeHttpUrl,
+  runActiveJobVerificationAgent,
+  runDueDiscoverySchedulesTick,
+  startDiscoveryBackgroundJob,
+} from '../services/discoveryService.js';
 import {
   getPermissionsForRole,
   getPlatformSettings,
@@ -356,4 +378,219 @@ export function platformSettingsGet(_req, res) {
 export function platformSettingsPut(req, res) {
   const settings = updatePlatformSettingsAdmin(req.body || {}, req.user);
   res.json({ settings });
+}
+
+export function companiesList(req, res) {
+  res.json(
+    listCompaniesAdmin({
+      q: req.query?.q,
+      status: req.query?.status || 'all',
+      page: req.query?.page,
+      limit: req.query?.limit,
+    }),
+  );
+}
+
+export function saveCompany(req, res) {
+  const payload = { ...(req.body || {}), ...(req.params?.id ? { id: req.params.id } : {}) };
+  if (!payload.domain && !payload.officialWebsite && !payload.careerPageUrl) {
+    res.status(422).json({ detail: 'Company domain or official website URL is required.' });
+    return;
+  }
+  const company = upsertVerifiedCompany({
+    ...payload,
+    verifiedBy: req.user.email,
+  });
+  if (!company) {
+    res.status(422).json({ detail: 'Could not normalize company domain.' });
+    return;
+  }
+  recordVerificationCheck({
+    companyId: company.id,
+    checkType: 'admin_manual',
+    status: company.isBlocked ? 'blocked' : company.verificationStatus,
+    evidence: company.verificationEvidence || `Updated by ${req.user.email}`,
+    checkedUrl: company.careerPageUrl || company.officialWebsite,
+    checkedBy: req.user.email,
+  });
+  recordAdminAudit({
+    adminUserId: req.user.id,
+    adminEmail: req.user.email,
+    adminRole: req.user.role,
+    action: req.params?.id ? 'company_updated' : 'company_created',
+    targetType: 'verified_company',
+    targetId: company.id,
+    meta: { name: company.name, domain: company.domain, status: company.verificationStatus },
+  });
+  res.json({ company });
+}
+
+export function removeCompany(req, res) {
+  const company = getCompanyById(req.params.id);
+  if (!company) {
+    res.status(404).json({ detail: 'Company not found.' });
+    return;
+  }
+  const deleted = deleteVerifiedCompany(req.params.id);
+  recordAdminAudit({
+    adminUserId: req.user.id,
+    adminEmail: req.user.email,
+    adminRole: req.user.role,
+    action: 'company_deleted',
+    targetType: 'verified_company',
+    targetId: company.id,
+    meta: { name: company.name, domain: company.domain },
+  });
+  res.json({ deleted });
+}
+
+export async function recheckCompany(req, res, next) {
+  try {
+    const company = getCompanyById(req.params.id);
+    if (!company) {
+      res.status(404).json({ detail: 'Company not found.' });
+      return;
+    }
+    const targetUrl = company.careerPageUrl || company.officialWebsite;
+    let httpStatus = 0;
+    let status = 'unverified';
+    let evidence = 'Invalid or missing URL';
+    if (isSafeHttpUrl(targetUrl)) {
+      try {
+        const resp = await fetch(targetUrl, { method: 'GET', signal: AbortSignal.timeout(5000) });
+        httpStatus = resp.status;
+        if (resp.status >= 200 && resp.status < 400) {
+          status = 'verified';
+          evidence = `Live career URL verified (HTTP ${resp.status})`;
+        } else if (resp.status === 403) {
+          status = 'verified';
+          evidence = 'Domain reachable (HTTP 403 bot restriction)';
+        } else {
+          status = 'unverified';
+          evidence = `HTTP ${resp.status} returned by ${targetUrl}`;
+        }
+      } catch (err) {
+        status = 'unverified';
+        evidence = err?.message || 'Connection failed';
+      }
+    }
+    const updated = upsertVerifiedCompany({
+      ...company,
+      verificationStatus: status,
+      verificationEvidence: evidence,
+      verifiedBy: req.user.email,
+    });
+    const check = recordVerificationCheck({
+      companyId: company.id,
+      checkType: 'admin_recheck',
+      status,
+      evidence,
+      checkedUrl: targetUrl,
+      httpStatus,
+      checkedBy: req.user.email,
+    });
+    recordAdminAudit({
+      adminUserId: req.user.id,
+      adminEmail: req.user.email,
+      adminRole: req.user.role,
+      action: 'company_rechecked',
+      targetType: 'verified_company',
+      targetId: company.id,
+      meta: { status, httpStatus },
+    });
+    res.json({ company: updated, check, history: listVerificationHistoryForCompany(company.id) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export function companyHistory(req, res) {
+  const company = getCompanyById(req.params.id);
+  if (!company) {
+    res.status(404).json({ detail: 'Company not found.' });
+    return;
+  }
+  res.json({ company, history: listVerificationHistoryForCompany(company.id) });
+}
+
+export function removeAdminJob(req, res) {
+  const ok = deleteAdminJobById(req.params.id, req.user);
+  if (!ok) {
+    res.status(404).json({ detail: 'Job not found.' });
+    return;
+  }
+  res.json({ deleted: true });
+}
+
+export async function revalidateAdminJob(req, res, next) {
+  try {
+    const row = getAdminJobById(req.params.id);
+    if (!row) {
+      res.status(404).json({ detail: 'Job not found.' });
+      return;
+    }
+    const check = await runActiveJobVerificationAgent(
+      {
+        title: row.title,
+        jdText: row.jd_text,
+        jobUrl: row.job_url,
+        applicationUrl: row.application_url,
+        applicationDeadline: row.application_deadline,
+      },
+      { verifyRemoteHttp: true },
+    );
+    const updated = updateAdminJobVerification(
+      row.id,
+      { isExpired: check.status === 'expired', activeStatus: check.status, checkedAt: check.checkedAt },
+      req.user,
+    );
+    res.json({ job: updated, verification: check });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export function cancelBackgroundDiscoveryAdmin(req, res) {
+  const row = cancelDiscoveryJobAdmin(req.params.jobId, req.user);
+  if (!row) {
+    res.status(404).json({ detail: 'Discovery job not found.' });
+    return;
+  }
+  res.json({ cancelled: true, job: row });
+}
+
+export function retryBackgroundDiscoveryAdmin(req, res, next) {
+  try {
+    const dbRow = getAdminDiscoveryJobRow(req.params.jobId);
+    if (!dbRow) {
+      res.status(404).json({ detail: 'Discovery job not found.' });
+      return;
+    }
+    const chosen = dbRow.profile_id ? getProfileItemById(dbRow.user_id, dbRow.profile_id) : null;
+    const stored = chosen?.profile ? chosen : getProfileByUserId(dbRow.user_id);
+    if (!stored?.profile) {
+      res.status(422).json({ detail: 'User has no saved profile to rerun this task.' });
+      return;
+    }
+    const newJob = startDiscoveryBackgroundJob({
+      userId: dbRow.user_id,
+      profile: stored.profile,
+      profileId: dbRow.profile_id || '',
+      query: dbRow.query || '',
+      filters: JSON.parse(dbRow.criteria_json || '{}'),
+      careerPagesOnly: true,
+    });
+    recordAdminAudit({
+      adminUserId: req.user.id,
+      adminEmail: req.user.email,
+      adminRole: req.user.role,
+      action: 'admin_background_job_retried',
+      targetType: 'discovery_job',
+      targetId: newJob.id,
+      meta: { originalJobId: dbRow.id, userId: dbRow.user_id },
+    });
+    res.json({ retried: true, job: newJob });
+  } catch (err) {
+    next(err);
+  }
 }

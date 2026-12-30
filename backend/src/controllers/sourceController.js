@@ -1,30 +1,61 @@
 import { utcNow } from '../config/database.js';
 import {
+  cancelDiscoveryJob,
   getDiscoveryJobForUser,
   getDiscoveryScheduleForUser,
+  getJobPreferencesForUser,
   listDiscoveryJobsForUser,
   listNotificationsForUser,
+  listSearchHistoryForUser,
   markNotificationRead,
   upsertDiscoveryScheduleForUser,
+  upsertJobPreferencesForUser,
 } from '../models/discoveryModel.js';
-import { getProfileByUserId } from '../models/profileModel.js';
+import { getProfileByUserId, getProfileItemById } from '../models/profileModel.js';
 import {
   deleteJobForUser,
   getJobByIdForUser,
   getUserSourceConfig,
+  hideJobForUser,
   listAuditEventsByUserId,
   listJobsPaginatedForUser,
   markJobExpiredForUser,
   PORTAL_CAPABILITIES,
   recordAuditEvent,
+  reportJobForUser,
   toggleSaveJobForUser,
   updateJobFieldsForUser,
   upsertJobForUser,
   upsertUserSourceConfig,
 } from '../models/sourceJobModel.js';
+import {
+  getCompanyById,
+  listVerificationHistoryForCompany,
+  listVerifiedCompanies,
+} from '../models/verifiedCompanyModel.js';
 import { executeCareerAgent } from '../services/agentService.js';
-import { generateJobCoverLetter, startDiscoveryBackgroundJob } from '../services/discoveryService.js';
+import {
+  generateJobCoverLetter,
+  runActiveJobVerificationAgent,
+  startDiscoveryBackgroundJob,
+} from '../services/discoveryService.js';
 import { checkUserQuota, recordUserActivity } from '../services/telemetryService.js';
+
+const ALLOWED_JOB_STATUSES = [
+  'discovered',
+  'matched',
+  'queued',
+  'saved',
+  'applied',
+  'under_review',
+  'shortlisted',
+  'interview_scheduled',
+  'interview_completed',
+  'offer_received',
+  'rejected',
+  'withdrawn',
+  'skipped',
+];
 
 export function getSources(req, res) {
   const config = getUserSourceConfig(req.user.id);
@@ -53,6 +84,7 @@ export function listJobs(req, res) {
     minScore: req.query?.minScore,
     savedOnly: req.query?.savedOnly === '1' || req.query?.savedOnly === 'true',
     hideExpired: req.query?.hideExpired === '1' || req.query?.hideExpired === 'true',
+    includeHidden: req.query?.includeHidden === '1' || req.query?.includeHidden === 'true',
     postedWithinDays: req.query?.postedWithinDays,
     page: req.query?.page,
     limit: req.query?.limit,
@@ -99,13 +131,14 @@ export function toggleSaveJob(req, res) {
 }
 
 export function updateJobStatus(req, res) {
-  const status = String(req.body?.status || '').trim().toLowerCase();
-  if (!['discovered', 'matched', 'queued', 'applied', 'skipped'].includes(status)) {
-    res.status(422).json({ detail: 'Invalid job status' });
+  const status = String(req.body?.status || '').trim().toLowerCase().replace(/\s+/g, '_');
+  if (!ALLOWED_JOB_STATUSES.includes(status)) {
+    res.status(422).json({ detail: `Invalid job status. Allowed: ${ALLOWED_JOB_STATUSES.join(', ')}` });
     return;
   }
   const patch = { status };
-  if (status === 'applied') patch.appliedAt = utcNow();
+  if (status === 'applied' && !req.body?.keepAppliedAt) patch.appliedAt = utcNow();
+  if (status === 'saved') patch.saved = true;
   const job = updateJobFieldsForUser(req.params.id, req.user.id, patch);
   if (!job) {
     res.status(404).json({ detail: 'Job not found' });
@@ -123,6 +156,57 @@ export function updateJobStatus(req, res) {
     meta: { jobId: job.id, status },
   });
   res.json({ job });
+}
+
+export function hideJob(req, res) {
+  const hidden = req.body?.hidden !== undefined ? Boolean(req.body.hidden) : true;
+  const job = hideJobForUser(req.params.id, req.user.id, hidden);
+  if (!job) {
+    res.status(404).json({ detail: 'Job not found' });
+    return;
+  }
+  recordAuditEvent(req.user.id, {
+    eventType: hidden ? 'job_hidden' : 'job_unhidden',
+    entityType: 'job',
+    entityId: job.id,
+    summary: `${hidden ? 'Hid' : 'Restored'} ${job.title}${job.company ? ` at ${job.company}` : ''}`,
+  });
+  res.json({ job });
+}
+
+export function reportJob(req, res) {
+  const reason = String(req.body?.reason || 'Incorrect or expired job listing').trim();
+  const job = reportJobForUser(req.params.id, req.user.id, reason);
+  if (!job) {
+    res.status(404).json({ detail: 'Job not found' });
+    return;
+  }
+  recordAuditEvent(req.user.id, {
+    eventType: 'job_reported',
+    entityType: 'job',
+    entityId: job.id,
+    summary: `Reported incorrect job: ${job.title} (${reason})`,
+  });
+  res.json({ job, reported: true });
+}
+
+export async function revalidateJob(req, res, next) {
+  try {
+    const existing = getJobByIdForUser(req.params.id, req.user.id);
+    if (!existing) {
+      res.status(404).json({ detail: 'Job not found' });
+      return;
+    }
+    const check = await runActiveJobVerificationAgent(existing, { verifyRemoteHttp: true });
+    const updated = updateJobFieldsForUser(existing.id, req.user.id, {
+      isExpired: check.status === 'expired',
+      activeStatus: check.status,
+      lastVerifiedAt: check.checkedAt,
+    });
+    res.json({ job: updated, verification: check });
+  } catch (err) {
+    next(err);
+  }
 }
 
 export function createJobCoverLetter(req, res) {
@@ -198,7 +282,9 @@ export async function queueDiscoveredJob(req, res, next) {
 
 export function startBackgroundDiscovery(req, res, next) {
   try {
-    const storedProfile = getProfileByUserId(req.user.id);
+    const profileId = String(req.body?.profileId || '').trim();
+    const chosenProfile = profileId ? getProfileItemById(req.user.id, profileId) : null;
+    const storedProfile = chosenProfile?.profile ? chosenProfile : getProfileByUserId(req.user.id);
     const profile =
       req.body?.profile && typeof req.body.profile === 'object' && !Array.isArray(req.body.profile)
         ? req.body.profile
@@ -217,13 +303,14 @@ export function startBackgroundDiscovery(req, res, next) {
     const job = startDiscoveryBackgroundJob({
       userId: req.user.id,
       profile,
+      profileId: profileId || chosenProfile?.id || '',
       query: String(req.body?.query || '').slice(0, 200),
       filters: req.body?.filters && typeof req.body.filters === 'object' ? req.body.filters : {},
       maxJobs: Number(req.body?.maxJobs || 6),
       queueToOutreach: req.body?.queueToOutreach !== undefined ? Boolean(req.body.queueToOutreach) : true,
       companyUrls: Array.isArray(req.body?.companyUrls) ? req.body.companyUrls.slice(0, 6) : [],
       includeWebDiscovery: req.body?.includeWebDiscovery !== undefined ? Boolean(req.body.includeWebDiscovery) : true,
-      careerPagesOnly: Boolean(req.body?.careerPagesOnly),
+      careerPagesOnly: req.body?.careerPagesOnly !== undefined ? Boolean(req.body.careerPagesOnly) : true,
     });
     res.status(202).json({ job });
   } catch (err) {
@@ -233,6 +320,58 @@ export function startBackgroundDiscovery(req, res, next) {
     }
     next(err);
   }
+}
+
+export function cancelBackgroundDiscovery(req, res) {
+  const job = cancelDiscoveryJob(req.params.jobId, req.user.id);
+  if (!job) {
+    res.status(404).json({ detail: 'Discovery job not found' });
+    return;
+  }
+  recordAuditEvent(req.user.id, {
+    eventType: 'job_discovery_cancelled',
+    entityType: 'discovery_job',
+    entityId: job.id,
+    summary: `Cancelled discovery job ${job.id}`,
+  });
+  res.json({ job });
+}
+
+export function getJobPreferences(req, res) {
+  res.json({ preferences: getJobPreferencesForUser(req.user.id) });
+}
+
+export function saveJobPreferences(req, res) {
+  const preferences = upsertJobPreferencesForUser(req.user.id, req.body || {});
+  recordAuditEvent(req.user.id, {
+    eventType: 'job_preferences_updated',
+    summary: `Saved discovery preferences (${preferences.designations.length} designations, ${preferences.locations.length} locations)`,
+  });
+  res.json({ preferences });
+}
+
+export function getSearchHistory(req, res) {
+  res.json({ history: listSearchHistoryForUser(req.user.id, req.query?.limit || 25) });
+}
+
+export function listPublicVerifiedCompanies(req, res) {
+  const result = listVerifiedCompanies({
+    status: req.query?.status || 'verified',
+    location: req.query?.location || '',
+    query: req.query?.q || '',
+    limit: req.query?.limit || 40,
+    offset: req.query?.offset || 0,
+  });
+  res.json(result);
+}
+
+export function getPublicCompanyVerificationHistory(req, res) {
+  const company = getCompanyById(req.params.id);
+  if (!company) {
+    res.status(404).json({ detail: 'Company not found' });
+    return;
+  }
+  res.json({ company, history: listVerificationHistoryForCompany(company.id) });
 }
 
 export function getBackgroundDiscoveryStatus(req, res) {
